@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import logging
 import time
 from collections import defaultdict
@@ -586,12 +587,32 @@ class SchedulerMetricsMixin:
         num_tokens += sum(req.seqlen for queue in waiting_queues for req in queue)
         num_waiting_reqs = sum(len(queue) for queue in waiting_queues)
 
+        # 计算最长请求长度
+        max_seq_len = 0
+        if self.running_batch and self.running_batch.reqs:
+            max_seq_len = max(req.seqlen for req in self.running_batch.reqs)
+
+        # 计算 padded_bs
+        padded_bs = -1
+        if self.running_batch and self.running_batch.global_num_tokens:
+            # 获取 max global batch size
+            max_global_bs = max(self.running_batch.global_num_tokens)
+            # 根据 cuda_graph_bs 配置计算 padded 值
+            if self.server_args.cuda_graph_bs:
+                idx = bisect.bisect_left(self.server_args.cuda_graph_bs, max_global_bs)
+                if idx < len(self.server_args.cuda_graph_bs):
+                    padded_bs = self.server_args.cuda_graph_bs[idx]
+                else:
+                    padded_bs = max_global_bs  # 超出范围，不做 padding
+
         return GetLoadReqOutput(
             dp_rank=self.dp_rank,
             num_reqs=len(self.running_batch.reqs) + num_waiting_reqs,
             num_waiting_reqs=num_waiting_reqs,
             num_tokens=num_tokens,
             ts_tic=time.perf_counter(),
+            max_seq_len=max_seq_len,
+            padded_bs=padded_bs,
         )
 
     def get_loads(self: Scheduler, req: GetLoadsReqInput = None) -> GetLoadsReqOutput:

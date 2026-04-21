@@ -140,6 +140,14 @@ class FlashInferAttnBackend(AttentionBackend):
                 get_attention_tp_size()
             ),
         )
+        self.decode_use_tensor_cores = should_use_tensor_core(
+            kv_cache_dtype=model_runner.kv_cache_dtype,
+            num_attention_heads=model_runner.model_config.num_attention_heads
+            // get_attention_tp_size(),
+            num_kv_heads=model_runner.model_config.get_num_kv_heads(
+                get_attention_tp_size()
+            ),
+        )
         self.max_context_len = model_runner.model_config.context_len
         self.skip_prefill = skip_prefill
         self.is_multimodal = model_runner.model_config.is_multimodal
@@ -686,6 +694,7 @@ class FlashInferAttnBackend(AttentionBackend):
         seq_lens_cpu: Optional[torch.Tensor],
     ):
         if forward_mode.is_decode_or_idle():
+            wrappers = self.decode_cuda_graph_metadata[bs]  
             self.indices_updater_decode.update(
                 req_pool_indices[:bs],
                 seq_lens[:bs],

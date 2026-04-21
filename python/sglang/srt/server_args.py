@@ -3400,6 +3400,9 @@ class ServerArgs:
                 "follow_bootstrap_room",
                 "total_requests",
                 "total_tokens",
+                "adaptive",
+                "thresh_dplb",
+                "sbs",
             ],
         )
         parser.add_argument(

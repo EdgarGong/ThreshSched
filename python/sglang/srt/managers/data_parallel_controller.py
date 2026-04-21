@@ -74,6 +74,8 @@ class LoadBalanceMethod(Enum):
     FOLLOW_BOOTSTRAP_ROOM = auto()
     TOTAL_REQUESTS = auto()
     TOTAL_TOKENS = auto()
+    THRESH_DPLB = auto()
+    SBS = auto()
 
     @classmethod
     def from_str(cls, method: str):
@@ -89,14 +91,26 @@ class DPBudget:
         self.dp_size = dp_size
         self.total_requests = [0] * dp_size
         self.total_tokens = [0] * dp_size
+        self.max_seq_lens = [0] * dp_size
+        self.padded_bss = [-1] * dp_size
+
+        # THRESH_DPLB 参数
+        self.t = 52  # 阈值
+        self.alpha_pre = 1.4455e-6
+        self.alpha_post = 1.4229e-6
+        self.beta = 0.1234
+        self.lambda_val = 1.0
+        self.epsilon = 1e-9  # 防除以零
 
     def update_budget(self, load_update: WatchLoadUpdateReq):
         """Update the budget."""
         for load in load_update.loads:
             self.total_requests[load.dp_rank] = load.num_reqs
             self.total_tokens[load.dp_rank] = load.num_tokens
+            self.max_seq_lens[load.dp_rank] = load.max_seq_len
+            self.padded_bss[load.dp_rank] = load.padded_bs
 
-    def dispatch(self, method: LoadBalanceMethod):
+    def dispatch(self, method: LoadBalanceMethod, req: Req = None):
         if method == LoadBalanceMethod.TOTAL_REQUESTS:
             target_rank = self.total_requests.index(min(self.total_requests))
         elif method == LoadBalanceMethod.TOTAL_TOKENS:
@@ -105,11 +119,102 @@ class DPBudget:
                 range(self.dp_size),
                 key=lambda i: (self.total_tokens[i], self.total_requests[i]),
             )
+        elif method == LoadBalanceMethod.THRESH_DPLB:
+            target_rank = self._dispatch_threshdplb(req)
+        elif method == LoadBalanceMethod.SBS:
+            target_rank = self._dispatch_sbs(req)
         else:
             return None
 
-        # Increment the load of that worker by one as a heuristic
+        # Heuristic update: increment both total_requests and total_tokens
         self.total_requests[target_rank] += 1
+        if req and hasattr(req, 'input_ids'):
+            self.total_tokens[target_rank] += len(req.input_ids)
+        return target_rank
+
+    def _dispatch_threshdplb(self, req: Req):
+        """THRESH_DPLB 调度方法：分阶段调度。
+
+        阈值前：score = alpha_pre * (total_tokens + input_len) + lambda / max(t - 1 - requests, 0) + epsilon
+        阈值后：score = alpha_post * total_tokens * (1 + beta * IF)
+        其中 IF = max_seq_len / mean_seq_len - 1，mean_seq_len = total_tokens / num_requests
+        """
+        # 获取当前请求的 input_len
+        input_len = len(req.input_ids) if req and hasattr(req, 'input_ids') else 0
+
+        # 判断阈值前后：用 padded_bss 中的 max 和 t 比较
+        max_padded_bs = max(self.padded_bss) if self.padded_bss and max(self.padded_bss) > 0 else 0
+
+        if max_padded_bs < self.t:
+            # ===== 阈值前 =====
+            # score = alpha_pre * (total_tokens + input_len) + lambda / (max(t - 1 - requests, 0) + epsilon)
+            best_rank = None
+            min_score = float('inf')
+
+            for i in range(self.dp_size):
+                denom = max(self.t - 1 - self.total_requests[i], 0) + self.epsilon
+                score = self.alpha_pre * (self.total_tokens[i] + input_len) + \
+                        self.lambda_val / denom
+
+                if score < min_score:
+                    min_score = score
+                    best_rank = i
+
+            return best_rank
+        else:
+            # ===== 阈值后 =====
+            # 1. 计算当前每个 dp rank 的 score
+            # mean_seq_len = total_tokens / num_requests (该 rank 批次的平均序列长度)
+            current_scores = []
+            for i in range(self.dp_size):
+                mean_seq_len = self.total_tokens[i] / self.total_requests[i] if self.total_requests[i] > 0 else 1
+                IF = (self.max_seq_lens[i] / mean_seq_len) - 1 if mean_seq_len > 0 else 0
+                score = self.alpha_post * self.total_tokens[i] * (1 + self.beta * IF)
+                current_scores.append(score)
+
+            # 2. 记录最大负载评分及其对应的 dp rank
+            max_score = max(current_scores)
+            max_score_rank = current_scores.index(max_score)
+
+            # 3. 遍历每个 dp rank，假设把新请求打到这个进程中
+            best_rank = None
+            min_max_load = float('inf')
+            best_requests = float('inf')  # 用于 tie-breaker
+
+            for candidate in range(self.dp_size):
+                # 模拟：假设请求打到 candidate
+                new_tokens = self.total_tokens[candidate] + input_len
+                new_requests = self.total_requests[candidate] + 1
+                new_max_seq = max(self.max_seq_lens[candidate], input_len)
+
+                # 计算该 candidate 的新 mean_seq_len 和 IF
+                new_mean_seq = new_tokens / new_requests if new_requests > 0 else 1
+                new_IF = (new_max_seq / new_mean_seq) - 1 if new_mean_seq > 0 else 0
+                new_score = self.alpha_post * new_tokens * (1 + self.beta * new_IF)
+
+                # 计算该情景下的最大负载
+                # 其他 rank 的 score 不变（mean_seq_len 是各 rank 自己的）
+                if candidate == max_score_rank:
+                    # 原最大负载 rank 变了，需要重新找最大值
+                    scenario_max_load = max(new_score, max(s for j, s in enumerate(current_scores) if j != candidate))
+                else:
+                    scenario_max_load = max(new_score, max_score)
+
+                # 选择 min max 负载，tie-breaker 选并发数最小的
+                if scenario_max_load < min_max_load or \
+                   (scenario_max_load == min_max_load and self.total_requests[candidate] < best_requests):
+                    min_max_load = scenario_max_load
+                    best_rank = candidate
+                    best_requests = self.total_requests[candidate]
+
+            return best_rank
+
+    def _dispatch_sbs(self, req: Req):
+        """SBS 调度方法：优先选择请求数最少的进程，相同时选择 token 数最少的。"""
+        target_rank = min(
+            range(self.dp_size),
+            key=lambda i: (self.total_requests[i], self.total_tokens[i]),
+        )
         return target_rank
 
 
@@ -147,6 +252,8 @@ class DataParallelController:
             LoadBalanceMethod.FOLLOW_BOOTSTRAP_ROOM: self.follow_bootstrap_room_scheduler,
             LoadBalanceMethod.TOTAL_REQUESTS: self.total_requests_scheduler,
             LoadBalanceMethod.TOTAL_TOKENS: self.total_tokens_scheduler,
+            LoadBalanceMethod.THRESH_DPLB: self.threshdplb_scheduler,
+            LoadBalanceMethod.SBS: self.sbs_scheduler,
         }
         self.dispatching = dispatch_lookup[self.load_balance_method]
 
@@ -489,6 +596,12 @@ class DataParallelController:
         while True:
             if self.status[self.round_robin_counter]:
                 logger.debug(f"Choose worker {self.round_robin_counter}")
+                # Set default bootstrap_room if in FAKE auto mode and room is None
+                if (
+                    req.bootstrap_room is None
+                    and self.server_args.disaggregation_decode_enable_fake_auto
+                ):
+                    req.bootstrap_room = self.round_robin_counter
                 self.workers[self.round_robin_counter].send_pyobj(req)
                 self.round_robin_counter = (self.round_robin_counter + 1) % len(
                     self.workers
@@ -522,13 +635,61 @@ class DataParallelController:
     def total_requests_scheduler(self, req: Req):
         if self.maybe_external_dp_rank_routing(req):
             return
+        # Set default bootstrap_room if in FAKE auto mode and room is None
+        if (
+            req.bootstrap_room is None
+            and self.server_args.disaggregation_decode_enable_fake_auto
+        ):
+            req.bootstrap_room = self.round_robin_counter
+            self.round_robin_counter = (self.round_robin_counter + 1) % len(
+                self.workers
+            )
         target_worker = self.dp_budget.dispatch(LoadBalanceMethod.TOTAL_REQUESTS)
         self.workers[target_worker].send_pyobj(req)
 
     def total_tokens_scheduler(self, req: Req):
         if self.maybe_external_dp_rank_routing(req):
             return
+        # Set default bootstrap_room if in FAKE auto mode and room is None
+        if (
+            req.bootstrap_room is None
+            and self.server_args.disaggregation_decode_enable_fake_auto
+        ):
+            req.bootstrap_room = self.round_robin_counter
+            self.round_robin_counter = (self.round_robin_counter + 1) % len(
+                self.workers
+            )
         target_worker = self.dp_budget.dispatch(LoadBalanceMethod.TOTAL_TOKENS)
+        self.workers[target_worker].send_pyobj(req)
+
+    def threshdplb_scheduler(self, req: Req):
+        if self.maybe_external_dp_rank_routing(req):
+            return
+        # Set default bootstrap_room if in FAKE auto mode and room is None
+        if (
+            req.bootstrap_room is None
+            and self.server_args.disaggregation_decode_enable_fake_auto
+        ):
+            req.bootstrap_room = self.round_robin_counter
+            self.round_robin_counter = (self.round_robin_counter + 1) % len(
+                self.workers
+            )
+        target_worker = self.dp_budget.dispatch(LoadBalanceMethod.THRESH_DPLB, req)
+        self.workers[target_worker].send_pyobj(req)
+
+    def sbs_scheduler(self, req: Req):
+        if self.maybe_external_dp_rank_routing(req):
+            return
+        # Set default bootstrap_room if in FAKE auto mode and room is None
+        if (
+            req.bootstrap_room is None
+            and self.server_args.disaggregation_decode_enable_fake_auto
+        ):
+            req.bootstrap_room = self.round_robin_counter
+            self.round_robin_counter = (self.round_robin_counter + 1) % len(
+                self.workers
+            )
+        target_worker = self.dp_budget.dispatch(LoadBalanceMethod.SBS, req)
         self.workers[target_worker].send_pyobj(req)
 
     def event_loop(self):

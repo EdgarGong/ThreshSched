@@ -1706,6 +1706,8 @@ class GetLoadReqOutput(BaseReq):
     num_waiting_reqs: int
     num_tokens: int
     ts_tic: float
+    max_seq_len: int = 0  # 本 rank 最长请求长度
+    padded_bs: int = -1  # padding 后的 batch size，-1 表示未启用 cuda graph
 
 
 @dataclass
