@@ -12,4 +12,4 @@ python3 -m sglang.launch_server \
         --disaggregation-mode decode \
         --disaggregation-transfer-backend nixl \
         --disaggregation-decode-enable-fake-auto \
-    	--load-balance-method round_robin
+    	--load-balance-method total_requests

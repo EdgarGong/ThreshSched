@@ -5,10 +5,10 @@
 本审阅针对最新提交 `d665f8589` 中对 `python/sglang/srt/managers/data_parallel_controller.py` 的修改，重点关注：
 
 - `DPBudget` 的新增状态与调度逻辑
-- `_dispatch_threshdplb()` 对 `paper/_26EuroSys_LenSched.pdf` 所述方法的实现情况
-- 当前实现与论文方法之间的差异
+- `_dispatch_threshdplb()` 对 `paper/_26EuroSys_LenSched.pdf` 中基础设计的实现情况
+- 当前实现与论文基础设计之间的差异
 - 为什么当前测试结果可能不佳
-- 建议的后续修改方案
+- 仅围绕基础设计的后续修改建议
 
 本次审阅不涉及代码修改，只记录结论与建议。
 
@@ -27,10 +27,13 @@
 
 - `paper/_26EuroSys_LenSched.pdf`
 
-重点参考论文中的以下设计：
+本审阅当前只关注论文中的基础设计：
 
 - Threshold-aware load modeling
 - TADS（Threshold-Aware Dynamic Scheduling）
+
+不包含：
+
 - Long-sequence distribution-aware enhancement
 - AWTS（Adaptive Window-based TADS）
 
@@ -38,22 +41,21 @@
 
 ## 总体结论
 
-当前 `ThreshDPLB` 实现已经抓住了论文方法的两个外形特征：
+当前 `ThreshDPLB` 实现已经抓住了论文基础设计的两个外形特征：
 
 1. 根据阈值把调度分成 pre-threshold / post-threshold 两段
 2. 在 post-threshold 阶段采用 min-max 风格的候选 rank 比较
 
-但是，从严格对照论文的角度看，当前实现更准确地说是：
+但是，从严格对照论文基础设计的角度看，当前实现更准确地说是：
 
-> 一个受 LenSched / TADS 启发的简化近似实现，而不是论文完整方法的复现。
+> 一个受 LenSched / TADS 启发的简化近似实现，而不是论文基础设计的严格复现。
 
-造成这一结论的主要原因有三类：
+造成这一结论的主要原因有两类：
 
 1. **状态定义没有和论文对齐**
 2. **阈值与 penalty 参数没有按论文方式动态化**
-3. **论文后续增强模块没有实现**
 
-因此，如果实验是以“论文方法复现”作为目标，当前实现与论文之间仍存在明显距离；如果实验目标只是“做一个 threshold-aware 的启发式调度器”，那么当前版本是一个可运行的初始版本，但还不能期待论文级别的效果。
+因此，如果当前阶段的目标是实现论文基础设计，那么当前实现与论文之间仍存在明显距离；如果目标只是“做一个 threshold-aware 的启发式调度器”，那么当前版本是一个可运行的初始版本，但还不能期待论文中的基础设计效果。
 
 ---
 
@@ -95,7 +97,7 @@
 - `max_seq_len`
 - `padded_bs`
 
-这两个字段确实是论文方法所需要的关键统计量，因此这个扩展方向是正确的。
+这两个字段确实是论文基础设计所需要的关键统计量，因此这个扩展方向是正确的。
 
 ---
 
@@ -298,7 +300,7 @@ score = self.alpha_pre * (self.total_tokens[i] + input_len) + self.lambda_val / 
 
 然后对每个 candidate 做模拟，并选择使全局最大负载最小的 rank。
 
-这在结构上与论文 post-threshold 的 TADS 非常接近。
+这在“枚举 candidate 并最小化 scenario 下最大负载”的框架上与论文 post-threshold TADS 接近。
 
 问题不在优化目标，而在输入状态：
 
@@ -320,93 +322,7 @@ score = self.alpha_pre * (self.total_tokens[i] + input_len) + self.lambda_val / 
 
 ---
 
-## 7. 没有实现论文的 Long-sequence distribution-aware 增强
-
-### 审阅结论
-
-论文在基础版 TADS 之后，进一步指出：
-
-- 仅靠 `IF` 还不够
-- 当多个 long requests 聚集在同一 GPU 上时，会出现更严重的 HBM / L2 contention
-- 因此需要对 long requests 做专门的分布控制
-
-论文要求维护两个额外状态：
-
-- `K(i)`：当前 rank 上的 long request 数量
-- `S_long(i)`：当前 rank 上 long request 总长度
-
-对于 long requests，post-threshold 时优先选择：
-
-1. `K(i)` 最小的 rank
-2. 若相同，再看 `S_long(i)` 最小的 rank
-
-### 当前代码情况
-
-当前实现中没有：
-
-- long/short request 分类
-- `K(i)` / `S_long(i)` 跟踪
-- post-threshold 中对 long requests 的单独处理
-
-### 影响
-
-如果测试流量包含明显 long-tail 请求，当前实现依然可能把多个长请求堆到同一 rank 上，导致：
-
-- GPU 间 straggler 更严重
-- IF 虽然能部分表达 skew，但不能直接避免 long request 聚集
-
-### 结论
-
-这意味着当前实现只停留在论文基础设计，没有实现论文的增强版设计。
-
----
-
-## 8. 没有实现 AWTS（窗口收集 + LPT + 预测状态修正）
-
-### 审阅结论
-
-论文明确指出，在 bursty traffic 下，多个请求会在同一 load snapshot 下被连续调度，从而出现：
-
-- stale state
-- cascade misallocation
-- 重复把请求打到同一个“看起来最轻”的 rank 上
-
-为了解决这个问题，论文提出 AWTS，包括：
-
-- 窗口收集
-- 按长度降序排序（LPT）
-- 在窗口内做 predicted-state correction
-- 根据到达率动态调整窗口大小
-
-### 当前代码情况
-
-当前 DataParallelController 仍然是逐请求即时调度：
-
-- `event_loop()` 里收到请求就 dispatch
-- 没有窗口缓存
-- 没有 LPT 重排
-- 没有窗口级 predicted-state snapshot
-
-当前实现里唯一接近“局部状态修正”的，是 dispatch 后做的 heuristic：
-
-```python
-self.total_requests[target_rank] += 1
-self.total_tokens[target_rank] += len(req.input_ids)
-```
-
-但这只是单请求级的本地补丁，远达不到论文 AWTS 的效果。
-
-### 影响
-
-在 bursty traffic 或较长的 load report interval 下，当前实现会非常容易被 stale state 影响。
-
-### 结论
-
-这是论文方法中缺失的关键部分，也是测试效果不佳的重要可能原因之一。
-
----
-
-## 9. `input_len = len(req.input_ids)` 的语义需要再确认
+## 7. `input_len = len(req.input_ids)` 的语义需要再确认
 
 代码：`python/sglang/srt/managers/data_parallel_controller.py:142`
 
@@ -432,7 +348,7 @@ input_len = len(req.input_ids)
 
 ---
 
-## 10. `alpha_pre / alpha_post / beta` 缺少当前环境的重新标定
+## 8. `alpha_pre / alpha_post / beta` 缺少当前环境的重新标定
 
 代码：`python/sglang/srt/managers/data_parallel_controller.py:98-100`
 
@@ -466,13 +382,8 @@ self.beta = 0.1234
 
 ### 第二优先级
 
-4. post-threshold 没有实现 long-sequence aware 分布控制
-5. 完全缺失 AWTS，burst 情况下容易被 stale state 打爆
-
-### 第三优先级
-
-6. `input_len` 的语义可能与 worker 侧 `seqlen` 不一致
-7. `alpha_pre / alpha_post / beta` 未按当前环境重新拟合
+4. `input_len` 的语义可能与 worker 侧 `seqlen` 不一致
+5. `alpha_pre / alpha_post / beta` 未按当前环境重新拟合
 
 ---
 
@@ -670,13 +581,11 @@ target_worker = self.dp_budget.dispatch(LoadBalanceMethod.TOTAL_TOKENS)
 
 ## 建议的修改方案
 
-下面给出一个分阶段、可落地的修改建议。目标不是一次性把论文所有组件都塞进去，而是按收益优先级逐步对齐。
+下面给出一个分阶段、可落地的修改建议。目标是先把当前实现从“启发式近似”修正到“接近论文基础版 TADS”。
 
 ---
 
 ## 方案一：最小可行修正（建议优先做）
-
-目标：先把当前实现从“启发式近似”修正到“接近论文基础版 TADS”。
 
 ### 修改点 A：拆分 active load 与 queue load
 
@@ -735,94 +644,6 @@ target_worker = self.dp_budget.dispatch(LoadBalanceMethod.TOTAL_TOKENS)
 
 ---
 
-## 方案二：实现论文增强版 post-threshold long-sequence 逻辑
-
-目标：解决 TADS 基础版对 long request 聚集不敏感的问题。
-
-### 建议新增状态
-
-在 `DPBudget` 中新增：
-
-- `long_req_counts[i]` 对应论文 `K(i)`
-- `long_req_total_tokens[i]` 对应论文 `S_long(i)`
-
-### 建议新增逻辑
-
-当：
-
-- 系统已处于 post-threshold
-- 且 `l_new >= L_long`
-
-则优先按以下规则分配：
-
-1. `K(i)` 最小
-2. 若相同，则 `S_long(i)` 最小
-3. 若还相同，可再用当前 `B(i)` 做 tie-break
-
-### `L_long` 建议
-
-先不要做复杂自适应，可用简单可控方案：
-
-- 固定阈值
-- 或者 `3x ~ 5x` 当前 mean sequence length
-- 或者当前 active requests 的 P90 / P95
-
-建议先用一个简单版本上线验证，再决定是否做动态 percentile。
-
----
-
-## 方案三：实现 AWTS（建议在基础版稳定后再做）
-
-目标：解决 bursty traffic + stale load snapshot 问题。
-
-### 最小实现建议
-
-先做一个简化 AWTS，而不是直接上论文完整版：
-
-1. 增加一个短窗口 buffer
-2. 当一个 polling cycle 内收集到多个请求时：
-   - 按 `input_len` 降序排序
-   - 用当前 state 复制一个 predicted snapshot
-   - 在 snapshot 上逐个调用 TADS
-   - 每次分配后即时更新 snapshot
-3. 最后再按最终结果发给对应 worker
-
-### 暂时可以不做的部分
-
-第一版可以先不做：
-
-- EWMA arrival rate
-- 自适应窗口大小
-- latency budget 约束
-
-先固定一个小窗口，比如：
-
-- `W = 4` / `8` / `2 * dp_size`
-
-验证窗口级 state correction 是否已经显著改善结果。
-
----
-
-## 方案四：重新做参数标定
-
-目标：让 `alpha_pre / alpha_post / beta` 真正适配当前环境。
-
-建议流程：
-
-1. 固定模型、GPU、attention backend
-2. 构造 synthetic batch
-3. 覆盖 pre-threshold 与 post-threshold 两个 regime
-4. 测量 decode attention latency
-5. 重新拟合：
-   - `alpha_pre`
-   - `alpha_post`
-   - `beta`
-6. 将参数按环境保存，而不是直接写死通用值
-
-在前述状态定义修复完成前，这一步的收益有限；但在状态对齐后，这一步很重要。
-
----
-
 ## 推荐的实施顺序
 
 ### Phase 1：先把基础版 TADS 做对
@@ -833,24 +654,12 @@ target_worker = self.dp_budget.dispatch(LoadBalanceMethod.TOTAL_TOKENS)
 4. 统一 `input_len` 语义
 5. 保留现有 `_dispatch_threshdplb()` 骨架
 
-### Phase 2：加论文增强版 post-threshold
+### Phase 2：参数标定与实验回归
 
-6. 新增 `K(i)` / `S_long(i)`
-7. 对 long requests 做专门分流
-
-### Phase 3：解决 burst 问题
-
-8. 实现简化版 AWTS
-9. 再逐步演进到论文里的 adaptive window sizing
-
-### Phase 4：参数标定与实验回归
-
-10. 重新拟合 `alpha_pre / alpha_post / beta`
-11. 做消融实验：
+6. 重新拟合 `alpha_pre / alpha_post / beta`
+7. 做消融实验：
    - 仅 TADS
    - TADS + dynamic λ / τ
-   - TADS + long-sequence aware
-   - TADS + AWTS
 
 ---
 
@@ -863,7 +672,6 @@ target_worker = self.dp_budget.dispatch(LoadBalanceMethod.TOTAL_TOKENS)
 - 每个 dp rank 的 active batch size
 - 每个 dp rank 的 active token sum
 - 每个 dp rank 的 max seq len
-- 每个 dp rank 的 long request count
 - rank 间 max/min load ratio
 
 ### regime 相关指标
@@ -878,7 +686,6 @@ target_worker = self.dp_budget.dispatch(LoadBalanceMethod.TOTAL_TOKENS)
 - end-to-end latency
 - throughput
 - straggler rank 占比
-- burst 场景下连续命中同一 rank 的次数
 
 ### 消融建议
 
@@ -887,8 +694,6 @@ target_worker = self.dp_budget.dispatch(LoadBalanceMethod.TOTAL_TOKENS)
 - Min-Token
 - 当前 ThreshDPLB
 - 修正后的基础版 TADS
-- TADS + long-sequence aware
-- TADS + AWTS
 
 ---
 
@@ -897,26 +702,22 @@ target_worker = self.dp_budget.dispatch(LoadBalanceMethod.TOTAL_TOKENS)
 当前 `ThreshDPLB` 的实现可以视为：
 
 - 一个 **有正确方向感的初版实现**
-- 但还不是论文 `LenSched` 的完整实现
+- 但还不是论文基础设计的严格实现
 
 最关键的问题不是 score 公式外形，而是：
 
 1. **调度输入状态没有和论文对齐**
 2. **阈值与 penalty 机制没有动态化**
-3. **论文后续增强模块没有落地**
 
 因此，当前测试结果不佳并不意外。
 
-如果目标是尽快得到更接近论文的实验结果，建议优先完成：
+如果目标是尽快得到更接近论文基础设计的实验结果，建议优先完成：
 
 - active / waiting 状态拆分
 - `τ` 动态化
 - `λ` 动态化
+- `input_len` 语义对齐
 
-在此基础上，再逐步加入：
+在此基础上，再进行参数重标定与基础版消融实验。
 
-- long-sequence distribution-aware enhancement
-- AWTS
-- 参数重标定
-
-这样能以最小改动先验证：问题到底出在“实现偏差”，还是论文方法本身在当前工作负载下收益有限。
+这样能以最小改动先验证：问题到底出在“实现偏差”，还是基础设计本身在当前工作负载下收益有限。

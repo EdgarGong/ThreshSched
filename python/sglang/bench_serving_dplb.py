@@ -2115,119 +2115,80 @@ def sample_random_requests_long_tail_output_skewed(
             - 0.0: No skew (uniform distribution)
     """
     np.random.seed(42)
-    # input_lens = compute_random_lens(
-    #     full_len=input_len,
-    #     range_ratio=range_ratio,
-    #     num=num_prompts,
-    # )
-
-    # input_lens = compute_long_tail_lens_bishe(
-    #     full_len=input_len,
-    #     num=num_prompts,
-    # )
-
-    # output_lens = compute_long_tail_lens_bishe(
-    #     full_len=output_full_len,
-    #     num=num_prompts,
-    # )
     input_lens = compute_long_tail_lens(
         full_len=input_len,
         num=num_prompts,
     )
-    # output_lens = compute_long_tail_lens(
-    #     full_len=output_full_len,
-    #     num=num_prompts,
-    # )
-    output_lens = compute_random_lens(
+    output_lens = compute_long_tail_lens(
         full_len=output_full_len,
-        range_ratio=range_ratio,
         num=num_prompts,
-    )    
-    # output_lens = np.sort(output_lens)[::-1]
+    )
 
     # 绘制 output_lens 分布图
-    
-    import matplotlib.font_manager as fm
-    fm.fontManager.addfont('/home/zwx/fonts/simsun.ttc')
-    fm.fontManager.addfont('/home/zwx/fonts/times.ttf')
-    FONT_SIMSUN = 'SimSun'      # 宋体（用于中文）
-    FONT_TIMES = 'Times New Roman'  # Times（用于英文/数学）
+    # import matplotlib.font_manager as fm
+    # fm.fontManager.addfont('/home/zwx/fonts/simsun.ttc')
+    # fm.fontManager.addfont('/home/zwx/fonts/times.ttf')
+    # FONT_SIMSUN = 'SimSun'      # 宋体（用于中文）
+    # FONT_TIMES = 'Times New Roman'  # Times（用于英文/数学）
 
-    try:
-        import matplotlib.pyplot as plt
+    # try:
+    #     import matplotlib.pyplot as plt
+    #
+    #     fig, ax = plt.subplots(figsize=(10, 6))
+    #
+    #     # 直方图，使用 density=True 计算概率密度
+    #     weights = np.ones_like(output_lens) / len(output_lens)
+    #
+    #     # 使用 weights 参数，去掉 density=True
+    #     counts, bins, patches = ax.hist(output_lens, bins=50, weights=weights, edgecolor='black', alpha=0.7)
+    #
+    #     # 此时 y 轴的值已经是 0.05, 0.10 这种真实的比例了
+    #     # 你的 formatter 现在可以正常工作了
+    #     ax.set_ylabel('百分比 (%)', fontsize=18, fontfamily=FONT_SIMSUN)
+    #     ax.set_xlabel('请求输出长度', fontsize=18, fontfamily=FONT_SIMSUN)
+    #
+    #     # 设置刻度字体大小
+    #     ax.tick_params(axis='both', which='major', labelsize=18, labelfontfamily=FONT_TIMES)
+    #
+    #     # 将y轴刻度转换为百分比
+    #     ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda y, _: f'{y * 100:.1f}'))
+    #
+    #     plt.tight_layout()
+    #     plt.savefig('/home/zwx/workspace/dplb/lab_obs/output_lens_distribution.png', dpi=600)
+    #     plt.savefig('/home/zwx/workspace/dplb/lab_obs/output_lens_distribution_30000.svg')
+    #     print(f"Output length distribution saved to output_lens_distribution.png")
+    #     plt.close()
+    # except ImportError:
+    #     print("matplotlib not installed, skipping distribution plot")
+    # -------------------------------------------------------------------------
+    # [Start of Fix] 重排序逻辑
+    # -------------------------------------------------------------------------
 
-        fig, ax = plt.subplots(figsize=(10, 6))
+    positions_target = [i for i in range(num_prompts) if i % num_ranks == target_rank]
+    positions_other = [i for i in range(num_prompts) if i % num_ranks != target_rank]
 
-        # 直方图，使用 density=True 计算概率密度
-        weights = np.ones_like(output_lens) / len(output_lens)
+    sorted_idx = np.argsort(output_lens)[::-1]
+    num_target_slots = len(positions_target)
+    num_top_forced = min(
+        int(num_target_slots * skew_factor),
+        len(sorted_idx),
+        num_target_slots,
+    )
 
-        # 使用 weights 参数，去掉 density=True
-        counts, bins, patches = ax.hist(output_lens, bins=50, weights=weights, edgecolor='black', alpha=0.7)
+    top_forced_indices = sorted_idx[:num_top_forced]
+    remaining_pool_indices = sorted_idx[num_top_forced:].copy()
+    np.random.shuffle(remaining_pool_indices)
 
-        # 此时 y 轴的值已经是 0.05, 0.10 这种真实的比例了
-        # 你的 formatter 现在可以正常工作了
-        ax.set_ylabel('百分比 (%)', fontsize=18, fontfamily=FONT_SIMSUN)
-        ax.set_xlabel('请求输出长度', fontsize=18, fontfamily=FONT_SIMSUN)
+    num_fill_needed = num_target_slots - num_top_forced
+    random_fill_indices = remaining_pool_indices[:num_fill_needed]
+    rest_for_others_indices = remaining_pool_indices[num_fill_needed:]
 
-        # 设置刻度字体大小
-        ax.tick_params(axis='both', which='major', labelsize=18, labelfontfamily=FONT_TIMES)
+    reordered_output = np.empty_like(output_lens)
+    indices_for_target = np.concatenate([top_forced_indices, random_fill_indices])
+    reordered_output[positions_target] = output_lens[indices_for_target]
+    reordered_output[positions_other] = output_lens[rest_for_others_indices]
+    output_lens = reordered_output
 
-        # 将y轴刻度转换为百分比
-        ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda y, _: f'{y * 100:.1f}'))
-
-        plt.tight_layout()
-        plt.savefig('/home/zwx/workspace/dplb/lab_obs/output_lens_distribution.png', dpi=600)
-        plt.savefig('/home/zwx/workspace/dplb/lab_obs/output_lens_distribution_30000.svg')
-        print(f"Output length distribution saved to output_lens_distribution.png")
-        plt.close()
-    except ImportError:
-        print("matplotlib not installed, skipping distribution plot")
-    # # -------------------------------------------------------------------------
-    # # [Start of Fix] 重排序逻辑
-    # # -------------------------------------------------------------------------
-    
-    # # 确定哪些位置属于 target_rank，哪些属于其他 ranks
-    # positions_target = [i for i in range(num_prompts) if i % num_ranks == target_rank]
-    # positions_other = [i for i in range(num_prompts) if i % num_ranks != target_rank]
-    
-    # # 获取按长度降序排列的索引
-    # sorted_idx = np.argsort(output_lens)[::-1]  # descending
-
-    # # 计算 target_rank 需要多少个请求
-    # num_target_slots = len(positions_target)
-
-    # # 计算由 skew_factor 决定的“强制最长”请求数量
-    # # 例如：skew_factor=0.5，表示 target_rank 50% 的容量必须是最长的那批任务
-    # num_top_forced = int(num_target_slots * skew_factor)
-
-    # # 步骤 A: 提取全场最长的 Top N 个索引
-    # top_forced_indices = sorted_idx[:num_top_forced]
-
-    # # 步骤 B: 提取剩余所有的索引池 (排除了最长的 Top N)
-    # remaining_pool_indices = sorted_idx[num_top_forced:].copy()
-
-    # # 步骤 C: 【关键修复】打乱剩余池，确保非 Skew 部分是随机负载
-    # np.random.shuffle(remaining_pool_indices)
-
-    # # 步骤 D: 填充 target_rank 剩余所需的空位
-    # num_fill_needed = num_target_slots - num_top_forced
-    # random_fill_indices = remaining_pool_indices[:num_fill_needed]
-
-    # # 步骤 E: 剩下的所有索引归其他 ranks
-    # rest_for_others_indices = remaining_pool_indices[num_fill_needed:]
-
-    # # 构造最终的重排序数组
-    # reordered_output = np.empty_like(output_lens)
-    
-    # # 赋值给 target_rank (由“强制最长”和“随机填充”组成)
-    # indices_for_target = np.concatenate([top_forced_indices, random_fill_indices])
-    # reordered_output[positions_target] = output_lens[indices_for_target]
-    
-    # # 赋值给其他 ranks
-    # reordered_output[positions_other] = output_lens[rest_for_others_indices]
-    
-    # # 更新 output_lens
-    # output_lens = reordered_output
 
     # -------------------------------------------------------------------------
     # [End of Fix] 
