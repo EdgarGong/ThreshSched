@@ -842,7 +842,6 @@ def get_dataset(args, tokenizer, model_id=None):
             return_text=not tokenize_prompt,
             num_ranks=getattr(args, "dp_ranks", 4),
             target_rank=getattr(args, "dp_target_rank", 0),
-            skew_factor=getattr(args, "random_skew_factor", 0.5),
         )
     elif args.dataset_name == "min-token-failure":
         input_requests = sample_min_token_failure_requests(
@@ -2336,10 +2335,9 @@ def sample_random_requests_long_tail_output_skewed(
     random_sample: bool = True,
     return_text: bool = True,
     num_ranks: int = 4,
-    target_rank: int = 0,
-    skew_factor: float = 0.5,
+    target_rank: int = 0
 ) -> List[DatasetRow]:
-    """Long-tail output lens with configurable skew towards one DP rank.
+    """Long-tail output lens, but deliberately skewed so one DP rank receives most long requests.
 
     Mechanism:
     - Generate output lengths via :func:`compute_long_tail_lens`.
@@ -2356,76 +2354,20 @@ def sample_random_requests_long_tail_output_skewed(
         num=num_prompts,
     )
 
-    # 绘制 output_lens 分布图
-    # import matplotlib.font_manager as fm
-    # fm.fontManager.addfont('/home/zwx/fonts/simsun.ttc')
-    # fm.fontManager.addfont('/home/zwx/fonts/times.ttf')
-    # FONT_SIMSUN = 'SimSun'      # 宋体（用于中文）
-    # FONT_TIMES = 'Times New Roman'  # Times（用于英文/数学）
 
-    # try:
-    #     import matplotlib.pyplot as plt
-    #
-    #     fig, ax = plt.subplots(figsize=(10, 6))
-    #
-    #     # 直方图，使用 density=True 计算概率密度
-    #     weights = np.ones_like(output_lens) / len(output_lens)
-    #
-    #     # 使用 weights 参数，去掉 density=True
-    #     counts, bins, patches = ax.hist(output_lens, bins=50, weights=weights, edgecolor='black', alpha=0.7)
-    #
-    #     # 此时 y 轴的值已经是 0.05, 0.10 这种真实的比例了
-    #     # 你的 formatter 现在可以正常工作了
-    #     ax.set_ylabel('百分比 (%)', fontsize=18, fontfamily=FONT_SIMSUN)
-    #     ax.set_xlabel('请求输出长度', fontsize=18, fontfamily=FONT_SIMSUN)
-    #
-    #     # 设置刻度字体大小
-    #     ax.tick_params(axis='both', which='major', labelsize=18, labelfontfamily=FONT_TIMES)
-    #
-    #     # 将y轴刻度转换为百分比
-    #     ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda y, _: f'{y * 100:.1f}'))
-    #
-    #     plt.tight_layout()
-    #     plt.savefig('/home/zwx/workspace/dplb/lab_obs/output_lens_distribution.png', dpi=600)
-    #     plt.savefig('/home/zwx/workspace/dplb/lab_obs/output_lens_distribution_30000.svg')
-    #     print(f"Output length distribution saved to output_lens_distribution.png")
-    #     plt.close()
-    # except ImportError:
-    #     print("matplotlib not installed, skipping distribution plot")
-    # -------------------------------------------------------------------------
-    # [Start of Fix] 重排序逻辑
-    # -------------------------------------------------------------------------
-
+    # Reorder output_lens so that positions assigned to target_rank get the largest values.
     positions_target = [i for i in range(num_prompts) if i % num_ranks == target_rank]
     positions_other = [i for i in range(num_prompts) if i % num_ranks != target_rank]
-
-    sorted_idx = np.argsort(output_lens)[::-1]
-    num_target_slots = len(positions_target)
-    num_top_forced = min(
-        int(num_target_slots * skew_factor),
-        len(sorted_idx),
-        num_target_slots,
-    )
-
-    top_forced_indices = sorted_idx[:num_top_forced]
-    remaining_pool_indices = sorted_idx[num_top_forced:].copy()
-    np.random.shuffle(remaining_pool_indices)
-
-    num_fill_needed = num_target_slots - num_top_forced
-    random_fill_indices = remaining_pool_indices[:num_fill_needed]
-    rest_for_others_indices = remaining_pool_indices[num_fill_needed:]
+    sorted_idx = np.argsort(output_lens)[::-1]  # descending
 
     reordered_output = np.empty_like(output_lens)
-    indices_for_target = np.concatenate([top_forced_indices, random_fill_indices])
-    reordered_output[positions_target] = output_lens[indices_for_target]
-    reordered_output[positions_other] = output_lens[rest_for_others_indices]
+    cutoff = len(positions_target)
+    top_for_target = sorted_idx[:cutoff]
+    rest_for_others = sorted_idx[cutoff:]
+
+    reordered_output[positions_target] = output_lens[top_for_target]
+    reordered_output[positions_other] = output_lens[rest_for_others]
     output_lens = reordered_output
-
-
-    # -------------------------------------------------------------------------
-    # [End of Fix] 
-    # -------------------------------------------------------------------------
-
 
     if random_sample:
         if not is_file_valid_json(dataset_path):
