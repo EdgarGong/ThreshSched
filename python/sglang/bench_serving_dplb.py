@@ -816,6 +816,20 @@ def get_dataset(args, tokenizer, model_id=None):
             random_sample=args.dataset_name == "random-long-tail",
             return_text=not tokenize_prompt,
         )
+    # elif args.dataset_name == "random-long-tail-skewed":
+    #     input_requests = sample_random_requests_long_tail_output_skewed(
+    #         input_len=args.random_input_len,
+    #         output_full_len=args.random_output_len,
+    #         num_prompts=args.num_prompts,
+    #         range_ratio=args.random_range_ratio,
+    #         tokenizer=tokenizer,
+    #         dataset_path=args.dataset_path,
+    #         random_sample=args.dataset_name == "random-long-tail-skewed",
+    #         return_text=not tokenize_prompt,
+    #         num_ranks=getattr(args, "dp_ranks", 4),
+    #         target_rank=getattr(args, "dp_target_rank", 0),
+    #         skew_factor=getattr(args, "random_skew_factor", 0.5),
+    #     )
     elif args.dataset_name == "random-long-tail-skewed":
         input_requests = sample_random_requests_long_tail_output_skewed(
             input_len=args.random_input_len,
@@ -848,6 +862,15 @@ def get_dataset(args, tokenizer, model_id=None):
             random_sample=True,
             return_text=not tokenize_prompt,
             range_ratio=getattr(args, "random_range_ratio", 1.0),
+        )
+    elif args.dataset_name == "ares-fig2":
+        input_requests = sample_ares_fig2_requests(
+            input_len=args.random_input_len,
+            num_prompts=args.num_prompts,
+            range_ratio=args.random_range_ratio,
+            tokenizer=tokenizer,
+            dataset_path=args.dataset_path,
+            return_text=not tokenize_prompt,
         )
     elif args.dataset_name == "random-fixed-total-input":
         input_requests = sample_random_requests_fixed_total_input(
@@ -2086,6 +2109,223 @@ def sample_random_requests_long_tail_output(
     return input_requests
 
 
+# def sample_random_requests_long_tail_output_skewed(
+#     input_len: int,
+#     output_full_len: int,
+#     num_prompts: int,
+#     range_ratio: float,
+#     tokenizer: PreTrainedTokenizerBase,
+#     dataset_path: str,
+#     random_sample: bool = True,
+#     return_text: bool = True,
+#     num_ranks: int = 4,
+#     target_rank: int = 0,
+#     skew_factor: float = 0.5,
+# ) -> List[DatasetRow]:
+#     """Long-tail output lens with configurable skew towards one DP rank.
+
+#     Mechanism:
+#     - Generate output lengths via :func:`compute_long_tail_lens`.
+#     - Assume round-robin dispatch (request i -> rank i % num_ranks).
+#     - Place a fraction ``skew_factor`` of the largest lengths into positions
+#       mapped to ``target_rank`` to create mild congestion, while the remaining
+#       large lengths are distributed across other ranks.
+
+#     Args:
+#         skew_factor: Fraction of the top longest requests assigned to target_rank.
+#             - 1.0: All longest requests go to target_rank (original behavior)
+#             - 0.5: ~50% of longest requests go to target_rank (milder skew)
+#             - 0.0: No skew (uniform distribution)
+#     """
+#     np.random.seed(42)
+#     # input_lens = compute_random_lens(
+#     #     full_len=input_len,
+#     #     range_ratio=range_ratio,
+#     #     num=num_prompts,
+#     # )
+
+#     # input_lens = compute_long_tail_lens_bishe(
+#     #     full_len=input_len,
+#     #     num=num_prompts,
+#     # )
+
+#     # output_lens = compute_long_tail_lens_bishe(
+#     #     full_len=output_full_len,
+#     #     num=num_prompts,
+#     # )
+#     input_lens = compute_long_tail_lens(
+#         full_len=input_len,
+#         num=num_prompts,
+#     )
+#     # output_lens = compute_long_tail_lens(
+#     #     full_len=output_full_len,
+#     #     num=num_prompts,
+#     # )
+#     output_lens = compute_random_lens(
+#         full_len=output_full_len,
+#         range_ratio=range_ratio,
+#         num=num_prompts,
+#     )    
+#     # output_lens = np.sort(output_lens)[::-1]
+
+#     # 绘制 output_lens 分布图
+    
+#     import matplotlib.font_manager as fm
+#     fm.fontManager.addfont('/home/zwx/fonts/simsun.ttc')
+#     fm.fontManager.addfont('/home/zwx/fonts/times.ttf')
+#     FONT_SIMSUN = 'SimSun'      # 宋体（用于中文）
+#     FONT_TIMES = 'Times New Roman'  # Times（用于英文/数学）
+
+#     try:
+#         import matplotlib.pyplot as plt
+
+#         fig, ax = plt.subplots(figsize=(10, 6))
+
+#         # 直方图，使用 density=True 计算概率密度
+#         weights = np.ones_like(output_lens) / len(output_lens)
+
+#         # 使用 weights 参数，去掉 density=True
+#         counts, bins, patches = ax.hist(output_lens, bins=50, weights=weights, edgecolor='black', alpha=0.7)
+
+#         # 此时 y 轴的值已经是 0.05, 0.10 这种真实的比例了
+#         # 你的 formatter 现在可以正常工作了
+#         ax.set_ylabel('百分比 (%)', fontsize=18, fontfamily=FONT_SIMSUN)
+#         ax.set_xlabel('请求输出长度', fontsize=18, fontfamily=FONT_SIMSUN)
+
+#         # 设置刻度字体大小
+#         ax.tick_params(axis='both', which='major', labelsize=18, labelfontfamily=FONT_TIMES)
+
+#         # 将y轴刻度转换为百分比
+#         ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda y, _: f'{y * 100:.1f}'))
+
+#         plt.tight_layout()
+#         plt.savefig('/home/zwx/workspace/dplb/lab_obs/output_lens_distribution.png', dpi=600)
+#         plt.savefig('/home/zwx/workspace/dplb/lab_obs/output_lens_distribution_30000.svg')
+#         print(f"Output length distribution saved to output_lens_distribution.png")
+#         plt.close()
+#     except ImportError:
+#         print("matplotlib not installed, skipping distribution plot")
+#     # # -------------------------------------------------------------------------
+#     # # [Start of Fix] 重排序逻辑
+#     # # -------------------------------------------------------------------------
+    
+#     # # 确定哪些位置属于 target_rank，哪些属于其他 ranks
+#     # positions_target = [i for i in range(num_prompts) if i % num_ranks == target_rank]
+#     # positions_other = [i for i in range(num_prompts) if i % num_ranks != target_rank]
+    
+#     # # 获取按长度降序排列的索引
+#     # sorted_idx = np.argsort(output_lens)[::-1]  # descending
+
+#     # # 计算 target_rank 需要多少个请求
+#     # num_target_slots = len(positions_target)
+
+#     # # 计算由 skew_factor 决定的“强制最长”请求数量
+#     # # 例如：skew_factor=0.5，表示 target_rank 50% 的容量必须是最长的那批任务
+#     # num_top_forced = int(num_target_slots * skew_factor)
+
+#     # # 步骤 A: 提取全场最长的 Top N 个索引
+#     # top_forced_indices = sorted_idx[:num_top_forced]
+
+#     # # 步骤 B: 提取剩余所有的索引池 (排除了最长的 Top N)
+#     # remaining_pool_indices = sorted_idx[num_top_forced:].copy()
+
+#     # # 步骤 C: 【关键修复】打乱剩余池，确保非 Skew 部分是随机负载
+#     # np.random.shuffle(remaining_pool_indices)
+
+#     # # 步骤 D: 填充 target_rank 剩余所需的空位
+#     # num_fill_needed = num_target_slots - num_top_forced
+#     # random_fill_indices = remaining_pool_indices[:num_fill_needed]
+
+#     # # 步骤 E: 剩下的所有索引归其他 ranks
+#     # rest_for_others_indices = remaining_pool_indices[num_fill_needed:]
+
+#     # # 构造最终的重排序数组
+#     # reordered_output = np.empty_like(output_lens)
+    
+#     # # 赋值给 target_rank (由“强制最长”和“随机填充”组成)
+#     # indices_for_target = np.concatenate([top_forced_indices, random_fill_indices])
+#     # reordered_output[positions_target] = output_lens[indices_for_target]
+    
+#     # # 赋值给其他 ranks
+#     # reordered_output[positions_other] = output_lens[rest_for_others_indices]
+    
+#     # # 更新 output_lens
+#     # output_lens = reordered_output
+
+#     # -------------------------------------------------------------------------
+#     # [End of Fix] 
+#     # -------------------------------------------------------------------------
+
+
+#     if random_sample:
+#         if not is_file_valid_json(dataset_path):
+#             dataset_path = download_and_cache_hf_file(
+#                 repo_id=SHAREGPT_REPO_ID,
+#                 filename=SHAREGPT_FILENAME,
+#             )
+#         with open(dataset_path) as f:
+#             dataset = json.load(f)
+#         dataset = [
+#             data
+#             for data in dataset
+#             if len(data.get("conversations", data.get("conversation", []))) >= 2
+#         ]
+#         dataset = [
+#             (
+#                 data.get("conversations", data.get("conversation", []))[0]["value"],
+#                 data.get("conversations", data.get("conversation", []))[1]["value"],
+#             )
+#             for data in dataset
+#         ]
+#         random.shuffle(dataset)
+
+#         input_requests: List[DatasetRow] = []
+#         for data in dataset:
+#             i = len(input_requests)
+#             if i == num_prompts:
+#                 break
+#             prompt = data[0]
+#             prompt_token_ids = tokenizer.encode(prompt)
+#             prompt_len = len(prompt_token_ids)
+#             if prompt_len == 0:
+#                 continue
+#             if prompt_len > input_lens[i]:
+#                 input_ids = prompt_token_ids[: input_lens[i]]
+#             else:
+#                 ratio = (input_lens[i] + prompt_len - 1) // prompt_len
+#                 input_ids = (prompt_token_ids * ratio)[: input_lens[i]]
+#             input_content = input_ids
+#             if return_text:
+#                 input_content = tokenizer.decode(input_content)
+#             input_requests.append(
+#                 DatasetRow(
+#                     prompt=input_content,
+#                     prompt_len=int(input_lens[i]),
+#                     output_len=int(output_lens[i]),
+#                 )
+#             )
+#     else:
+#         offsets = np.random.randint(0, tokenizer.vocab_size, size=num_prompts)
+#         input_requests = []
+#         for i in range(num_prompts):
+#             input_content = [
+#                 (offsets[i] + i + j) % tokenizer.vocab_size
+#                 for j in range(input_lens[i])
+#             ]
+#             if return_text:
+#                 input_content = tokenizer.decode(input_content)
+#             input_requests.append(
+#                 DatasetRow(
+#                     prompt=input_content,
+#                     prompt_len=int(input_lens[i]),
+#                     output_len=int(output_lens[i]),
+#                 )
+#             )
+
+#     print(f"#Input tokens: {np.sum(input_lens)}")
+#     print(f"#Output tokens: {np.sum(output_lens)}")
+#     return input_requests
+
 def sample_random_requests_long_tail_output_skewed(
     input_len: int,
     output_full_len: int,
@@ -2104,19 +2344,11 @@ def sample_random_requests_long_tail_output_skewed(
     Mechanism:
     - Generate output lengths via :func:`compute_long_tail_lens`.
     - Assume round-robin dispatch (request i -> rank i % num_ranks).
-    - Place a fraction ``skew_factor`` of the largest lengths into positions
-      mapped to ``target_rank`` to create mild congestion, while the remaining
-      large lengths are distributed across other ranks.
-
-    Args:
-        skew_factor: Fraction of the top longest requests assigned to target_rank.
-            - 1.0: All longest requests go to target_rank (original behavior)
-            - 0.5: ~50% of longest requests go to target_rank (milder skew)
-            - 0.0: No skew (uniform distribution)
+    - Place the largest lengths into positions mapped to ``target_rank`` to create congestion.
     """
-    np.random.seed(42)
-    input_lens = compute_long_tail_lens(
+    input_lens = compute_random_lens(
         full_len=input_len,
+        range_ratio=range_ratio,
         num=num_prompts,
     )
     output_lens = compute_long_tail_lens(
@@ -2259,6 +2491,87 @@ def sample_random_requests_long_tail_output_skewed(
                     output_len=int(output_lens[i]),
                 )
             )
+
+    print(f"#Input tokens: {np.sum(input_lens)}")
+    print(f"#Output tokens: {np.sum(output_lens)}")
+    return input_requests
+
+
+
+_ARES_FIG2_OUTPUT_LEN_CSV = "/ssd/gpy/datasets/ares_fig2_output_lengths.csv"
+
+
+def sample_ares_fig2_requests(
+    input_len: int,
+    num_prompts: int,
+    range_ratio: float,
+    tokenizer: PreTrainedTokenizerBase,
+    dataset_path: str,
+    return_text: bool = True,
+) -> List[DatasetRow]:
+    """Sample requests whose output lengths are read from the ARES fig2 CSV file.
+
+    The CSV must have columns: request_id, output_length_tokens.
+    If num_prompts exceeds the CSV length, output lengths are cycled.
+    Input lengths are sampled uniformly in [input_len * range_ratio, input_len].
+    Prompt text is sampled from ShareGPT and truncated/repeated to match input_len.
+    """
+    import csv
+
+    with open(_ARES_FIG2_OUTPUT_LEN_CSV, newline="") as f:
+        reader = csv.DictReader(f)
+        csv_output_lens = [int(row["output_length_tokens"]) for row in reader]
+
+    output_lens = np.array(
+        [csv_output_lens[i % len(csv_output_lens)] for i in range(num_prompts)],
+        dtype=int,
+    )
+    input_lens = compute_random_lens(
+        full_len=input_len,
+        range_ratio=range_ratio,
+        num=num_prompts,
+    )
+
+    if not is_file_valid_json(dataset_path):
+        dataset_path = download_and_cache_hf_file(
+            repo_id=SHAREGPT_REPO_ID,
+            filename=SHAREGPT_FILENAME,
+        )
+    with open(dataset_path) as f:
+        dataset = json.load(f)
+    dataset = [
+        data
+        for data in dataset
+        if len(data.get("conversations", data.get("conversation", []))) >= 2
+    ]
+    dataset = [
+        data.get("conversations", data.get("conversation", []))[0]["value"]
+        for data in dataset
+    ]
+    random.shuffle(dataset)
+
+    input_requests: List[DatasetRow] = []
+    for prompt in dataset:
+        i = len(input_requests)
+        if i == num_prompts:
+            break
+        prompt_token_ids = tokenizer.encode(prompt)
+        prompt_len = len(prompt_token_ids)
+        if prompt_len == 0:
+            continue
+        if prompt_len > input_lens[i]:
+            input_ids = prompt_token_ids[: input_lens[i]]
+        else:
+            ratio = (input_lens[i] + prompt_len - 1) // prompt_len
+            input_ids = (prompt_token_ids * ratio)[: input_lens[i]]
+        input_content = tokenizer.decode(input_ids) if return_text else input_ids
+        input_requests.append(
+            DatasetRow(
+                prompt=input_content,
+                prompt_len=int(input_lens[i]),
+                output_len=int(output_lens[i]),
+            )
+        )
 
     print(f"#Input tokens: {np.sum(input_lens)}")
     print(f"#Output tokens: {np.sum(output_lens)}")
@@ -3969,6 +4282,7 @@ if __name__ == "__main__":
             "mooncake",
             "min-token-failure",
             "sample-0306",
+            "ares-fig2",
         ],
         help="Name of the dataset to benchmark on.",
     )
