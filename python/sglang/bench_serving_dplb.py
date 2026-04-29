@@ -1053,6 +1053,10 @@ def is_file_valid_json(path):
     if not os.path.isfile(path):
         return False
 
+    # JSONL files are valid without full json.load
+    if path.endswith(".jsonl"):
+        return True
+
     # TODO can fuse into the real file open later
     try:
         with open(path) as f:
@@ -1265,9 +1269,12 @@ def sample_sharegpt_requests(
             filename=SHAREGPT_FILENAME,
         )
 
-    # Load the dataset.
+    # Load the dataset (supports both JSON and JSONL formats).
     with open(dataset_path) as f:
-        dataset = json.load(f)
+        if dataset_path.endswith(".jsonl"):
+            dataset = [json.loads(line) for line in f if line.strip()]
+        else:
+            dataset = json.load(f)
 
     # Filter out the conversations with less than 2 turns.
     dataset = [
