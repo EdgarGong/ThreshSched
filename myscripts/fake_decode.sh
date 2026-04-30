@@ -1,4 +1,4 @@
-python3 -m sglang.launch_server \
+SGLANG_LOG_FORWARD_ITERS=1 python3 -m sglang.launch_server \
         --model-path /ssd/gpy/models/Qwen3-30B-A3B-Instruct-2507    \
         --host 0.0.0.0  \
         --port 30000 \
