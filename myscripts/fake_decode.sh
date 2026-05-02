@@ -12,4 +12,4 @@ SGLANG_LOG_FORWARD_ITERS=1 python3 -m sglang.launch_server \
         --disaggregation-mode decode \
         --disaggregation-transfer-backend nixl \
         --disaggregation-decode-enable-fake-auto \
-    	--load-balance-method total_requests
+    	--load-balance-method thresh_dplb

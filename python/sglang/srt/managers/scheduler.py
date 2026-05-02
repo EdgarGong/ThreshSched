@@ -2251,6 +2251,20 @@ class Scheduler(
 
         # Whether to run the profiler
         self._profile_batch_predicate(batch)
+        profile_manager = getattr(self, "_profile_manager", None)
+        is_profile_active = self.profile_in_progress or (
+            profile_manager is not None and profile_manager.profiler is not None
+        )
+        if is_profile_active:
+            running_reqs = len(self.running_batch.reqs) if self.running_batch else 0
+            with torch.profiler.record_function(
+                "sgl_batch_concurrency|"
+                f"mode={batch.forward_mode.name}|"
+                f"batch_reqs={len(batch.reqs)}|"
+                f"running_reqs={running_reqs}|"
+                f"forward_ct={self.forward_ct}"
+            ):
+                pass
         if self.forward_sleep_time is not None:
             logger.info(f"Scheduler.run_batch sleep {self.forward_sleep_time}s")
             time.sleep(self.forward_sleep_time)
