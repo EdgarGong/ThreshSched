@@ -1,7 +1,7 @@
 SGLANG_LOG_FORWARD_ITERS=1 python3 -m sglang.launch_server \
         --model-path /ssd/gpy/models/Qwen3-30B-A3B-Instruct-2507    \
         --host 0.0.0.0  \
-        --port 30000 \
+        --port 31000 \
         --dp 4 --ep 4 --tp 4 \
         --enable-dp-attention \
         --enable-dp-lm-head \
@@ -12,4 +12,5 @@ SGLANG_LOG_FORWARD_ITERS=1 python3 -m sglang.launch_server \
         --disaggregation-mode decode \
         --disaggregation-transfer-backend nixl \
         --disaggregation-decode-enable-fake-auto \
-    	--load-balance-method thresh_dplb
+    	--load-balance-method sbs
+        # --skip-warm-up
