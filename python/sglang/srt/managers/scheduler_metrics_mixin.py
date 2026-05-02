@@ -587,10 +587,21 @@ class SchedulerMetricsMixin:
         num_tokens += sum(req.seqlen for queue in waiting_queues for req in queue)
         num_waiting_reqs = sum(len(queue) for queue in waiting_queues)
 
+        running_reqs = self.running_batch.reqs if self.running_batch else []
+        active_reqs = len(running_reqs)
+        active_tokens = sum(req.seqlen for req in running_reqs)
+
+        # Long-sequence counters for LenSched Design B. Keep the threshold fixed
+        # for now so all DP ranks classify requests consistently.
+        long_seq_threshold = 4096
+        long_reqs = [req for req in running_reqs if req.seqlen >= long_seq_threshold]
+        long_req_count = len(long_reqs)
+        long_seq_sum = sum(req.seqlen for req in long_reqs)
+
         # 计算最长请求长度
         max_seq_len = 0
-        if self.running_batch and self.running_batch.reqs:
-            max_seq_len = max(req.seqlen for req in self.running_batch.reqs)
+        if running_reqs:
+            max_seq_len = max(req.seqlen for req in running_reqs)
 
         # 计算 padded_bs
         padded_bs = -1
@@ -607,12 +618,16 @@ class SchedulerMetricsMixin:
 
         return GetLoadReqOutput(
             dp_rank=self.dp_rank,
-            num_reqs=len(self.running_batch.reqs) + num_waiting_reqs,
+            num_reqs=active_reqs + num_waiting_reqs,
             num_waiting_reqs=num_waiting_reqs,
             num_tokens=num_tokens,
             ts_tic=time.perf_counter(),
+            active_reqs=active_reqs,
+            active_tokens=active_tokens,
             max_seq_len=max_seq_len,
             padded_bs=padded_bs,
+            long_req_count=long_req_count,
+            long_seq_sum=long_seq_sum,
         )
 
     def get_loads(self: Scheduler, req: GetLoadsReqInput = None) -> GetLoadsReqOutput:

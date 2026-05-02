@@ -91,8 +91,12 @@ class DPBudget:
         self.dp_size = dp_size
         self.total_requests = [0] * dp_size
         self.total_tokens = [0] * dp_size
+        self.active_reqs = [0] * dp_size
+        self.active_tokens = [0] * dp_size
         self.max_seq_lens = [0] * dp_size
         self.padded_bss = [-1] * dp_size
+        self.long_req_counts = [0] * dp_size
+        self.long_seq_sums = [0] * dp_size
 
         # THRESH_DPLB 参数
         self.t = 52  # 阈值
@@ -101,14 +105,24 @@ class DPBudget:
         self.beta = 0.1234
         self.lambda_val = 1.0
         self.epsilon = 1e-9  # 防除以零
+        self.long_seq_threshold = 4096
 
     def update_budget(self, load_update: WatchLoadUpdateReq):
         """Update the budget."""
         for load in load_update.loads:
             self.total_requests[load.dp_rank] = load.num_reqs
             self.total_tokens[load.dp_rank] = load.num_tokens
+            self.active_reqs[load.dp_rank] = load.active_reqs
+            self.active_tokens[load.dp_rank] = load.active_tokens
             self.max_seq_lens[load.dp_rank] = load.max_seq_len
             self.padded_bss[load.dp_rank] = load.padded_bs
+            self.long_req_counts[load.dp_rank] = load.long_req_count
+            self.long_seq_sums[load.dp_rank] = load.long_seq_sum
+
+        self.lambda_val = max(
+            0.0,
+            max(self._load_post(i) - self._load_pre(i) for i in range(self.dp_size)),
+        )
 
     def dispatch(self, method: LoadBalanceMethod, req: Req = None):
         if method == LoadBalanceMethod.TOTAL_REQUESTS:
@@ -128,33 +142,73 @@ class DPBudget:
 
         # Heuristic update: increment both total_requests and total_tokens
         self.total_requests[target_rank] += 1
-        if req and hasattr(req, 'input_ids'):
-            self.total_tokens[target_rank] += len(req.input_ids)
+        if req and hasattr(req, "input_ids"):
+            input_len = len(req.input_ids)
+            self.total_tokens[target_rank] += input_len
+            if method == LoadBalanceMethod.THRESH_DPLB:
+                req_load_len = self._request_load_len(req)
+                self.active_reqs[target_rank] += 1
+                self.active_tokens[target_rank] += req_load_len
+                self.max_seq_lens[target_rank] = max(
+                    self.max_seq_lens[target_rank], req_load_len
+                )
+                if req_load_len >= self.long_seq_threshold:
+                    self.long_req_counts[target_rank] += 1
+                    self.long_seq_sums[target_rank] += req_load_len
         return target_rank
+
+    def _request_load_len(self, req: Req):
+        input_len = len(req.input_ids) if req and hasattr(req, "input_ids") else 0
+        sampling_params = getattr(req, "sampling_params", None)
+        max_new_tokens = getattr(sampling_params, "max_new_tokens", 0) or 0
+        return input_len + max_new_tokens
+
+    def _load_pre(self, rank: int, tokens: int = None):
+        tokens = self.active_tokens[rank] if tokens is None else tokens
+        return self.alpha_pre * tokens
+
+    def _load_post(
+        self,
+        rank: int,
+        tokens: int = None,
+        requests: int = None,
+        max_seq_len: int = None,
+    ):
+        tokens = self.active_tokens[rank] if tokens is None else tokens
+        requests = self.active_reqs[rank] if requests is None else requests
+        max_seq_len = self.max_seq_lens[rank] if max_seq_len is None else max_seq_len
+        mean_seq_len = tokens / requests if requests > 0 else 1
+        IF = (max_seq_len / mean_seq_len) - 1 if mean_seq_len > 0 else 0
+        return self.alpha_post * tokens * (1 + self.beta * IF)
 
     def _dispatch_threshdplb(self, req: Req):
         """THRESH_DPLB 调度方法：分阶段调度。
 
-        阈值前：score = alpha_pre * (total_tokens + input_len) + lambda / max(t - 1 - requests, 0) + epsilon
-        阈值后：score = alpha_post * total_tokens * (1 + beta * IF)
-        其中 IF = max_seq_len / mean_seq_len - 1，mean_seq_len = total_tokens / num_requests
+        阈值前：score = alpha_pre * active_tokens_after + lambda / max(t - active_reqs_after, epsilon)
+        阈值后：score = alpha_post * active_tokens * (1 + beta * IF)
+        其中 IF = max_seq_len / mean_seq_len - 1，mean_seq_len = active_tokens / active_reqs
         """
         # 获取当前请求的 input_len
-        input_len = len(req.input_ids) if req and hasattr(req, 'input_ids') else 0
+        req_load_len = self._request_load_len(req)
 
         # 判断阈值前后：用 padded_bss 中的 max 和 t 比较
-        max_padded_bs = max(self.padded_bss) if self.padded_bss and max(self.padded_bss) > 0 else 0
+        max_padded_bs = (
+            max(self.padded_bss)
+            if self.padded_bss and max(self.padded_bss) > 0
+            else 0
+        )
 
         if max_padded_bs < self.t:
             # ===== 阈值前 =====
-            # score = alpha_pre * (total_tokens + input_len) + lambda / (max(t - 1 - requests, 0) + epsilon)
+            # score = alpha_pre * active_tokens_after + lambda / (max(t - active_reqs_after, 0) + epsilon)
             best_rank = None
-            min_score = float('inf')
+            min_score = float("inf")
 
             for i in range(self.dp_size):
-                denom = max(self.t - 1 - self.total_requests[i], 0) + self.epsilon
-                score = self.alpha_pre * (self.total_tokens[i] + input_len) + \
-                        self.lambda_val / denom
+                new_requests = self.active_reqs[i] + 1
+                new_tokens = self.active_tokens[i] + req_load_len
+                denom = max(self.t - new_requests, 0) + self.epsilon
+                score = self.alpha_pre * new_tokens + self.lambda_val / denom
 
                 if score < min_score:
                     min_score = score
@@ -163,14 +217,15 @@ class DPBudget:
             return best_rank
         else:
             # ===== 阈值后 =====
-            # 1. 计算当前每个 dp rank 的 score
-            # mean_seq_len = total_tokens / num_requests (该 rank 批次的平均序列长度)
-            current_scores = []
-            for i in range(self.dp_size):
-                mean_seq_len = self.total_tokens[i] / self.total_requests[i] if self.total_requests[i] > 0 else 1
-                IF = (self.max_seq_lens[i] / mean_seq_len) - 1 if mean_seq_len > 0 else 0
-                score = self.alpha_post * self.total_tokens[i] * (1 + self.beta * IF)
-                current_scores.append(score)
+            if req_load_len >= self.long_seq_threshold:
+                candidates = [
+                    i
+                    for i in range(self.dp_size)
+                    if self.long_req_counts[i] == min(self.long_req_counts)
+                ]
+                return min(candidates, key=lambda i: self.long_seq_sums[i])
+
+            current_scores = [self._load_post(i) for i in range(self.dp_size)]
 
             # 2. 记录最大负载评分及其对应的 dp rank
             max_score = max(current_scores)
@@ -178,34 +233,45 @@ class DPBudget:
 
             # 3. 遍历每个 dp rank，假设把新请求打到这个进程中
             best_rank = None
-            min_max_load = float('inf')
-            best_requests = float('inf')  # 用于 tie-breaker
+            min_max_load = float("inf")
+            best_requests = float("inf")  # 用于 tie-breaker
 
             for candidate in range(self.dp_size):
                 # 模拟：假设请求打到 candidate
-                new_tokens = self.total_tokens[candidate] + input_len
-                new_requests = self.total_requests[candidate] + 1
-                new_max_seq = max(self.max_seq_lens[candidate], input_len)
+                new_tokens = self.active_tokens[candidate] + req_load_len
+                new_requests = self.active_reqs[candidate] + 1
+                new_max_seq = max(self.max_seq_lens[candidate], req_load_len)
 
-                # 计算该 candidate 的新 mean_seq_len 和 IF
-                new_mean_seq = new_tokens / new_requests if new_requests > 0 else 1
-                new_IF = (new_max_seq / new_mean_seq) - 1 if new_mean_seq > 0 else 0
-                new_score = self.alpha_post * new_tokens * (1 + self.beta * new_IF)
+                new_score = self._load_post(
+                    candidate,
+                    tokens=new_tokens,
+                    requests=new_requests,
+                    max_seq_len=new_max_seq,
+                )
 
                 # 计算该情景下的最大负载
                 # 其他 rank 的 score 不变（mean_seq_len 是各 rank 自己的）
                 if candidate == max_score_rank:
                     # 原最大负载 rank 变了，需要重新找最大值
-                    scenario_max_load = max(new_score, max(s for j, s in enumerate(current_scores) if j != candidate))
+                    scenario_max_load = max(
+                        new_score,
+                        max(
+                            s
+                            for j, s in enumerate(current_scores)
+                            if j != candidate
+                        ),
+                    )
                 else:
                     scenario_max_load = max(new_score, max_score)
 
                 # 选择 min max 负载，tie-breaker 选并发数最小的
-                if scenario_max_load < min_max_load or \
-                   (scenario_max_load == min_max_load and self.total_requests[candidate] < best_requests):
+                if scenario_max_load < min_max_load or (
+                    scenario_max_load == min_max_load
+                    and self.active_reqs[candidate] < best_requests
+                ):
                     min_max_load = scenario_max_load
                     best_rank = candidate
-                    best_requests = self.total_requests[candidate]
+                    best_requests = self.active_reqs[candidate]
 
             return best_rank
 
