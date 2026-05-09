@@ -1,3 +1,5 @@
+"$(dirname "$0")/record_run_config.sh" "${1:-}"
+
 python3 -m sglang.bench_serving \
   --backend sglang \
   --dataset-name random \

@@ -1,3 +1,106 @@
+# "auto",
+# "round_robin",
+# "follow_bootstrap_room",
+# "total_requests",
+# "total_tokens",
+# "adaptive",
+# "thresh_dplb",
+# "sbs",
+
+RUN_PATH=""
+LOAD_BALANCE_METHOD="thresh_dplb"
+POSITIONAL_LOAD_BALANCE_METHOD=""
+POSITIONAL_COUNT=0
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+LATEST_RUN_DIR_FILE="$REPO_ROOT/tmp/.latest_run_dir"
+
+add_positional_arg() {
+        POSITIONAL_COUNT=$((POSITIONAL_COUNT + 1))
+        case "$POSITIONAL_COUNT" in
+                1)
+                        RUN_PATH="$1"
+                        ;;
+                2)
+                        POSITIONAL_LOAD_BALANCE_METHOD="$1"
+                        ;;
+                *)
+                        echo "ERROR: too many positional arguments" >&2
+                        exit 1
+                        ;;
+        esac
+}
+
+while [[ $# -gt 0 ]]; do
+        case "$1" in
+                --load-balance-method)
+                        if [[ $# -lt 2 ]]; then
+                                echo "ERROR: --load-balance-method requires a value" >&2
+                                exit 1
+                        fi
+                        LOAD_BALANCE_METHOD="$2"
+                        shift 2
+                        ;;
+                --load-balance-method=*)
+                        LOAD_BALANCE_METHOD="${1#*=}"
+                        shift
+                        ;;
+                -h|--help)
+                        echo "Usage: zsh fake_decode.sh [path-under-tmp-date] [load-balance-method]" >&2
+                        echo "Example: zsh fake_decode.sh shareGPT/total_tokens total_tokens" >&2
+                        echo "When a path is provided, later pytorch_trace/benchmark scripts can reuse it without args." >&2
+                        exit 0
+                        ;;
+                --)
+                        shift
+                        while [[ $# -gt 0 ]]; do
+                                add_positional_arg "$1"
+                                shift
+                        done
+                        break
+                        ;;
+                -*)
+                        echo "ERROR: unknown option: $1" >&2
+                        exit 1
+                        ;;
+                *)
+                        add_positional_arg "$1"
+                        shift
+                        ;;
+        esac
+done
+
+if [[ -n "$POSITIONAL_LOAD_BALANCE_METHOD" ]]; then
+        LOAD_BALANCE_METHOD="$POSITIONAL_LOAD_BALANCE_METHOD"
+fi
+
+case "$LOAD_BALANCE_METHOD" in
+        auto|round_robin|follow_bootstrap_room|total_requests|total_tokens|adaptive|thresh_dplb|sbs) ;;
+        *)
+                echo "ERROR: unknown load balance method: $LOAD_BALANCE_METHOD" >&2
+                exit 1
+                ;;
+esac
+
+if [[ -n "$RUN_PATH" ]]; then
+        RUN_DATE="$(date +%Y%m%d)"
+        RUN_PATH="${RUN_PATH#./}"
+        RUN_PATH="${RUN_PATH#/}"
+
+        if [[ "$RUN_PATH" == *".."* ]]; then
+                echo "ERROR: path must stay under tmp/<date> and cannot contain '..'" >&2
+                exit 1
+        fi
+
+        RUN_DIR="$REPO_ROOT/tmp/$RUN_DATE/$RUN_PATH"
+        mkdir -p "$RUN_DIR"
+        printf '%s\n' "$RUN_DIR" > "$LATEST_RUN_DIR_FILE"
+        echo "[fake_decode] saving server log to $RUN_DIR/server.log"
+        echo "[fake_decode] latest run dir saved to $LATEST_RUN_DIR_FILE"
+fi
+echo "[fake_decode] load_balance_method=$LOAD_BALANCE_METHOD"
+
+run_server() {
 SGLANG_LOG_FORWARD_ITERS=true python3 -m sglang.launch_server \
         --model-path /ssd/gpy/models/Qwen3-30B-A3B-Instruct-2507    \
         --host 0.0.0.0  \
@@ -14,4 +117,11 @@ SGLANG_LOG_FORWARD_ITERS=true python3 -m sglang.launch_server \
         --disaggregation-decode-enable-fake-auto \
         --skip-server-warmup \
         --log-level-http error \
-    	--load-balance-method total_requests
+        --load-balance-method "$LOAD_BALANCE_METHOD"
+}
+
+if [[ -n "$RUN_PATH" ]]; then
+        run_server 2>&1 | tee "$RUN_DIR/server.log"
+else
+        run_server
+fi

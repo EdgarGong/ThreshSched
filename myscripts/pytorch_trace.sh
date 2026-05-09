@@ -1,7 +1,40 @@
-# NO_PROXY=127.0.0.1 curl -X POST http://127.0.0.1:30000/start_profile \
-#   -H "Content-Type: application/json" \
-#   -d '{"output_dir": "/tmp/gpy/profiles/sbs", "start_step": 20, "num_steps": 200, "activities": ["GPU"], "merge_profiles": true}'
+# Usage:
+#   zsh pytorch_trace.sh                    # reuse the path saved by fake_decode.sh
+#   zsh pytorch_trace.sh shareGPT/thresh_dplb
+#
+# The output dir is resolved to:
+#   tmp/<YYYYMMDD>/<path>
 
-# curl -X POST http://127.0.0.1:30000/start_profile -H "Content-Type: application/json" -d '{"output_dir":"./tmp/profiles/sharegpt_thresh_dplb","start_step":100, "num_steps": 200, "activities":["CPU","GPU"], "merge_profiles": true}'
+RUN_PATH="${1:-}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+LATEST_RUN_DIR_FILE="$REPO_ROOT/tmp/.latest_run_dir"
 
-NO_PROXY=127.0.0.1 curl -X POST http://127.0.0.1:30000/start_profile -H "Content-Type: application/json" -d '{"output_dir":"./tmp/profiles/glm_total_requests","start_step":100, "num_steps": 5000, "activities":["GPU"], "merge_profiles": true}'
+if [[ -z "$RUN_PATH" ]]; then
+  if [[ ! -f "$LATEST_RUN_DIR_FILE" ]]; then
+    echo "ERROR: no path provided and $LATEST_RUN_DIR_FILE does not exist" >&2
+    echo "Run fake_decode.sh with a path first, e.g. zsh fake_decode.sh shareGPT/thresh_dplb thresh_dplb" >&2
+    exit 1
+  fi
+  OUTPUT_DIR="$(sed -n '1p' "$LATEST_RUN_DIR_FILE")"
+else
+  RUN_DATE="$(date +%Y%m%d)"
+  RUN_PATH="${RUN_PATH#./}"
+  RUN_PATH="${RUN_PATH#/}"
+
+  if [[ "$RUN_PATH" == *".."* ]]; then
+    echo "ERROR: path must stay under tmp/<date> and cannot contain '..'" >&2
+    exit 1
+  fi
+
+  OUTPUT_DIR="$REPO_ROOT/tmp/$RUN_DATE/$RUN_PATH"
+  mkdir -p "$OUTPUT_DIR"
+  printf '%s\n' "$OUTPUT_DIR" > "$LATEST_RUN_DIR_FILE"
+fi
+
+mkdir -p "$OUTPUT_DIR"
+echo "[pytorch_trace] output_dir=$OUTPUT_DIR"
+
+NO_PROXY=127.0.0.1 curl -X POST http://127.0.0.1:30000/start_profile \
+  -H "Content-Type: application/json" \
+  -d "{\"output_dir\":\"$OUTPUT_DIR\",\"start_step\":2000,\"num_steps\":3000,\"activities\":[\"GPU\"],\"merge_profiles\":false}"
