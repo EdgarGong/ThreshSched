@@ -353,6 +353,11 @@ class SchedulerMetricsMixin:
         iter_msg = f" [{self.forward_ct}]" if LOG_FORWARD_ITERS else ""
         msg = f"Decode batch{iter_msg}, #running-req: {num_running_reqs}, {token_usage_msg}"
 
+        if num_running_reqs > 0 and batch.seq_lens_cpu is not None:
+            max_seq_len = int(batch.seq_lens_cpu.max().item())
+            avg_seq_len = int(batch.seq_lens_cpu.sum().item()) // num_running_reqs
+            msg += f"max_seq_len: {max_seq_len}, avg_seq_len: {avg_seq_len}, "
+
         if self.spec_algorithm.is_none():
             spec_accept_length = 0
             spec_accept_rate = 0
