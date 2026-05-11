@@ -376,6 +376,8 @@ class ServerArgs:
     generation_tokens_buckets: Optional[List[str]] = None
     gc_warning_threshold_secs: float = 0.0
     decode_log_interval: int = 40
+    attention_seq_lens_log_interval: int = 0
+    attention_seq_lens_log_file: Optional[str] = None
     enable_request_time_stats_logging: bool = False
     kv_events_config: Optional[str] = None
     enable_trace: bool = False
@@ -3253,6 +3255,24 @@ class ServerArgs:
             type=int,
             default=ServerArgs.decode_log_interval,
             help="The log interval of decode batch.",
+        )
+        parser.add_argument(
+            "--attention-seq-lens-log-interval",
+            type=int,
+            default=ServerArgs.attention_seq_lens_log_interval,
+            help=(
+                "The decode-step interval for logging each scheduler/GPU's "
+                "current attention sequence lengths. Set <= 0 to disable."
+            ),
+        )
+        parser.add_argument(
+            "--attention-seq-lens-log-file",
+            type=str,
+            default=ServerArgs.attention_seq_lens_log_file,
+            help=(
+                "The dedicated file for attention sequence length logs. "
+                "If unset, attention sequence lengths are logged to the server log."
+            ),
         )
         parser.add_argument(
             "--enable-request-time-stats-logging",
