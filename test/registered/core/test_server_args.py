@@ -28,6 +28,20 @@ class TestPrepareServerArgs(CustomTestCase):
             {"rope_scaling": {"factor": 2.0, "rope_type": "linear"}},
         )
 
+    def test_attention_seq_lens_log_interval(self):
+        server_args = prepare_server_args(
+            [
+                "--model-path",
+                "dummy",
+                "--attention-seq-lens-log-interval",
+                "25",
+                "--attention-seq-lens-log-file",
+                "/tmp/seq_lens.log",
+            ]
+        )
+        self.assertEqual(server_args.attention_seq_lens_log_interval, 25)
+        self.assertEqual(server_args.attention_seq_lens_log_file, "/tmp/seq_lens.log")
+
 
 class TestLoadBalanceMethod(unittest.TestCase):
     def test_non_pd_defaults_to_round_robin(self):

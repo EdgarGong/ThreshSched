@@ -14,6 +14,14 @@ POSITIONAL_COUNT=0
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 LATEST_RUN_DIR_FILE="$REPO_ROOT/tmp/.latest_run_dir"
+RUN_DATE="$(date +%Y%m%d)"
+ATTENTION_SEQ_LENS_LOG_INTERVAL="${ATTENTION_SEQ_LENS_LOG_INTERVAL:-0}"
+ATTENTION_SEQ_LENS_LOG_FILE="${ATTENTION_SEQ_LENS_LOG_FILE:-}"
+ATTENTION_SEQ_LENS_LOG_FILE_SET=0
+EXTRA_ARGS=()
+if [[ -n "$ATTENTION_SEQ_LENS_LOG_FILE" ]]; then
+        ATTENTION_SEQ_LENS_LOG_FILE_SET=1
+fi
 
 add_positional_arg() {
         POSITIONAL_COUNT=$((POSITIONAL_COUNT + 1))
@@ -45,9 +53,40 @@ while [[ $# -gt 0 ]]; do
                         LOAD_BALANCE_METHOD="${1#*=}"
                         shift
                         ;;
+                --attention-seq-lens-log-interval)
+                        if [[ $# -lt 2 ]]; then
+                                echo "ERROR: --attention-seq-lens-log-interval requires a value" >&2
+                                exit 1
+                        fi
+                        ATTENTION_SEQ_LENS_LOG_INTERVAL="$2"
+                        shift 2
+                        ;;
+                --attention-seq-lens-log-interval=*)
+                        ATTENTION_SEQ_LENS_LOG_INTERVAL="${1#*=}"
+                        shift
+                        ;;
+                --attention-seq-lens-log-file)
+                        if [[ $# -lt 2 ]]; then
+                                echo "ERROR: --attention-seq-lens-log-file requires a value" >&2
+                                exit 1
+                        fi
+                        ATTENTION_SEQ_LENS_LOG_FILE="$2"
+                        ATTENTION_SEQ_LENS_LOG_FILE_SET=1
+                        shift 2
+                        ;;
+                --attention-seq-lens-log-file=*)
+                        ATTENTION_SEQ_LENS_LOG_FILE="${1#*=}"
+                        ATTENTION_SEQ_LENS_LOG_FILE_SET=1
+                        shift
+                        ;;
                 -h|--help)
-                        echo "Usage: zsh fake_decode.sh [path-under-tmp-date] [load-balance-method]" >&2
-                        echo "Example: zsh fake_decode.sh shareGPT/total_tokens total_tokens" >&2
+                        echo "Usage: zsh fake_decode.sh [path-under-tmp-date] [load-balance-method] [options]" >&2
+                        echo "Example: zsh fake_decode.sh shareGPT/thresh_dplb thresh_dplb" >&2
+                        echo "Example: zsh fake_decode.sh shareGPT/thresh_dplb thresh_dplb --attention-seq-lens-log-interval 100" >&2
+                        echo "Options:" >&2
+                        echo "  --load-balance-method VALUE" >&2
+                        echo "  --attention-seq-lens-log-interval VALUE  Default: 0. Set >0 to enable." >&2
+                        echo "  --attention-seq-lens-log-file VALUE      Default: tmp/<YYYYMMDD>/shareGPT/thresh_dplb/attention_seq_lens.log" >&2
                         echo "When a path is provided, later pytorch_trace/benchmark scripts can reuse it without args." >&2
                         exit 0
                         ;;
@@ -83,7 +122,6 @@ case "$LOAD_BALANCE_METHOD" in
 esac
 
 if [[ -n "$RUN_PATH" ]]; then
-        RUN_DATE="$(date +%Y%m%d)"
         RUN_PATH="${RUN_PATH#./}"
         RUN_PATH="${RUN_PATH#/}"
 
@@ -98,7 +136,18 @@ if [[ -n "$RUN_PATH" ]]; then
         echo "[fake_decode] saving server log to $RUN_DIR/server.log"
         echo "[fake_decode] latest run dir saved to $LATEST_RUN_DIR_FILE"
 fi
+
+if [[ "$ATTENTION_SEQ_LENS_LOG_FILE_SET" -eq 0 ]]; then
+        if [[ -n "$RUN_PATH" ]]; then
+                ATTENTION_SEQ_LENS_LOG_FILE="$RUN_DIR/attention_seq_lens.log"
+        else
+                ATTENTION_SEQ_LENS_LOG_FILE="$REPO_ROOT/tmp/$RUN_DATE/shareGPT/thresh_dplb/attention_seq_lens.log"
+        fi
+fi
+
 echo "[fake_decode] load_balance_method=$LOAD_BALANCE_METHOD"
+echo "[fake_decode] attention_seq_lens_log_interval=$ATTENTION_SEQ_LENS_LOG_INTERVAL"
+echo "[fake_decode] attention_seq_lens_log_file=$ATTENTION_SEQ_LENS_LOG_FILE"
 
 run_server() {
 SGLANG_LOG_FORWARD_ITERS=true python3 -m sglang.launch_server \
@@ -112,6 +161,9 @@ SGLANG_LOG_FORWARD_ITERS=true python3 -m sglang.launch_server \
         --disable-radix-cache \
         --attention-backend flashinfer \
         --decode-log-interval 100 \
+        --attention-seq-lens-log-interval "$ATTENTION_SEQ_LENS_LOG_INTERVAL" \
+        --attention-seq-lens-log-file "$ATTENTION_SEQ_LENS_LOG_FILE" \
+        "${EXTRA_ARGS[@]}" \
         --disaggregation-mode decode \
         --disaggregation-transfer-backend nixl \
         --disaggregation-decode-enable-fake-auto \
