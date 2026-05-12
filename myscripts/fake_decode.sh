@@ -75,7 +75,7 @@ if [[ -n "$POSITIONAL_LOAD_BALANCE_METHOD" ]]; then
 fi
 
 case "$LOAD_BALANCE_METHOD" in
-        auto|round_robin|follow_bootstrap_room|total_requests|total_tokens|adaptive|thresh_dplb|sbs) ;;
+        auto|round_robin|follow_bootstrap_room|total_requests|total_tokens|adaptive|thresh_dplb|sbs|graham_lb) ;;
         *)
                 echo "ERROR: unknown load balance method: $LOAD_BALANCE_METHOD" >&2
                 exit 1

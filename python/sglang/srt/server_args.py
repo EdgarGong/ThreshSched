@@ -3403,6 +3403,7 @@ class ServerArgs:
                 "adaptive",
                 "thresh_dplb",
                 "sbs",
+                "graham_lb",
             ],
         )
         parser.add_argument(
