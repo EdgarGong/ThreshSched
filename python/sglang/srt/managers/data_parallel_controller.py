@@ -103,11 +103,12 @@ class DPBudget:
         self.lambda_val = 1.0
         self.epsilon = 1e-9  # 防除以零
 
-        # GRAHAM_LB 参数（graham_linear，Qwen3-30B-A3B on A800，离线标定）
-        self.graham_alpha1 = 1.007607e-06   # ms / token  (L_sum 项)
-        self.graham_alpha2 = 1.203101e-05   # ms / token  (L_max 项)
-        self.graham_alpha3 = 2.322248e-04   # ms / request (BS 项)
-        self.graham_c0     = 9.951978e-03   # ms           (固定开销)
+        # GRAHAM_LB 参数（graham_linear，Qwen3-30B-A3B on A800）
+        # 用真实 shareGPT seq_lens 分布标定（232 条，holdout MAPE 9.9%）
+        self.graham_alpha1 = 9.213426e-07   # ms / token  (L_sum 项)
+        self.graham_alpha2 = 9.226885e-06   # ms / token  (L_max 项)
+        self.graham_alpha3 = 4.103813e-04   # ms / request (BS 项)
+        self.graham_c0     = -5.831988e-03  # ms           (固定开销)
 
     def update_budget(self, load_update: WatchLoadUpdateReq):
         """Update the budget."""

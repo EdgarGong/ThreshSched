@@ -5,22 +5,26 @@ Graham-bound 代价模型一体化标定 + 验证脚本
   T = α₁·L_sum + α₂·L_max + α₃·BS + c₀
 
 标定方法：
-  直接在 (BS, L_sum, L_max) 三个模型变量上做独立网格扫描。
-  不经过 IF，因为 L_max=(1+IF)×L_sum/BS 会使 L_max 与 L_sum 强相关，
-  导致设计矩阵病态、OLS 系数不稳定。
+  A）合成网格（默认）：直接在 (BS, L_sum, L_max) 三个模型变量上做独立网格扫描。
+     不经过 IF，因为 L_max=(1+IF)×L_sum/BS 会使 L_max 与 L_sum 强相关。
+  B）真实 log 数据（推荐）：用 measure_real_seqlens.py 测出的 CSV 作为训练集，
+     随机划分 train/test，训练用真实批次分布，避免"1长n短"人造偏差。
 
 可选验证：
-  若提供 --holdout-csv，用标定系数在该数据上计算 holdout MAPE，
-  报告泛化误差（与原论文公式对比）。
+  若提供 --holdout-csv，用标定系数在该数据上计算 holdout MAPE（外部测试集）。
 
 用法：
-  # 完整标定 + 验证
+  # A：合成网格标定 + 外部 holdout 验证
   python3 graham_calibrate.py --holdout-csv wave_sim_results_seq_lens_log_actual/wave_sim_data.csv
 
-  # 只标定，不验证
-  python3 graham_calibrate.py
+  # B：用真实 log 数据训练，内部 80/20 随机划分做验证
+  python3 graham_calibrate.py --train-csv real_seqlens_measured/measured_data.csv
 
-  # 跳过 GPU，加载已有标定数据
+  # B + 外部 holdout（train-csv 全部用于训练，holdout-csv 作为独立测试集）
+  python3 graham_calibrate.py --train-csv real_seqlens_measured/measured_data.csv \\
+      --holdout-csv wave_sim_results_seq_lens_log_actual/wave_sim_data.csv
+
+  # 跳过 GPU，加载已有合成标定数据
   python3 graham_calibrate.py --skip-gpu --holdout-csv wave_sim_results_seq_lens_log_actual/wave_sim_data.csv
 """
 
@@ -297,34 +301,72 @@ def parse_args():
     here = os.path.dirname(os.path.abspath(__file__))
     p = argparse.ArgumentParser()
     p.add_argument("--out-dir", default=os.path.join(here, "graham_calibrate_results"))
+    p.add_argument("--train-csv", default=None,
+                   help="用真实 log 测量数据作为训练集（来自 measure_real_seqlens.py）；"
+                        "若同时未指定 --holdout-csv，则内部随机划分 train/test")
     p.add_argument("--holdout-csv", default=None,
-                   help="holdout 测试集 CSV（来自 seq_lens.log 真实采样）")
+                   help="外部 holdout 测试集 CSV；指定后该 CSV 仅用于评估，不参与拟合")
+    p.add_argument("--test-split", type=float, default=0.2,
+                   help="当使用 --train-csv 且无 --holdout-csv 时，内部划分的测试集比例（默认 0.2）")
+    p.add_argument("--seed", type=int, default=42)
     p.add_argument("--skip-gpu", action="store_true",
-                   help="跳过 GPU 测量，加载已有 calibration_data.csv")
+                   help="跳过 GPU 测量，加载已有 calibration_data.csv（仅合成模式有效）")
     return p.parse_args()
 
 
 def main():
     args = parse_args()
+    np.random.seed(args.seed)
 
-    calib_csv = os.path.join(args.out_dir, "calibration_data.csv")
-    if args.skip_gpu and os.path.exists(calib_csv):
-        print(f"加载已有标定数据: {calib_csv}")
-        df_train = pd.read_csv(calib_csv)
-        print(f"  {len(df_train)} 个测量点")
+    df_test_internal = None   # 内部划分的测试集（仅 train-csv 模式下使用）
+
+    if args.train_csv:
+        # ── 模式 B：用真实 log 数据 ────────────────────────────────────────────
+        print(f"加载真实 log 训练数据: {args.train_csv}")
+        df_all = pd.read_csv(args.train_csv)
+        print(f"  共 {len(df_all)} 条记录")
+
+        if args.holdout_csv:
+            # 外部 holdout 指定时，全量用于训练
+            df_train = df_all
+            print(f"  全量 {len(df_train)} 条用于训练，外部 holdout 用于评估")
+        else:
+            # 内部随机划分 train / test
+            idx = np.random.permutation(len(df_all))
+            n_test  = max(1, int(len(df_all) * args.test_split))
+            n_train = len(df_all) - n_test
+            df_train        = df_all.iloc[idx[:n_train]].reset_index(drop=True)
+            df_test_internal = df_all.iloc[idx[n_train:]].reset_index(drop=True)
+            print(f"  随机划分: train={n_train}  test={n_test}  (test_split={args.test_split})")
     else:
-        df_train = run_calibration(args.out_dir)
+        # ── 模式 A：合成网格标定（原有逻辑）─────────────────────────────────────
+        calib_csv = os.path.join(args.out_dir, "calibration_data.csv")
+        if args.skip_gpu and os.path.exists(calib_csv):
+            print(f"加载已有标定数据: {calib_csv}")
+            df_train = pd.read_csv(calib_csv)
+            print(f"  {len(df_train)} 个测量点")
+        else:
+            df_train = run_calibration(args.out_dir)
 
     params_gl = fit_graham_linear(df_train)
     params_gp = fit_graham_plus(df_train)
     print_fit_report(params_gl, params_gp, df_train)
 
+    # ── 内部划分的测试集（模式 B，无外部 holdout）───────────────────────────────
+    if df_test_internal is not None:
+        print("\n" + "=" * 70)
+        print(f"内部测试集（{len(df_test_internal)} 条真实 log 数据）")
+        print_holdout_report(params_gl, params_gp, df_train, df_test_internal)
+
+    # ── 外部 holdout 测试集 ─────────────────────────────────────────────────────
     if args.holdout_csv:
         if not os.path.exists(args.holdout_csv):
             print(f"\n警告: holdout CSV 不存在: {args.holdout_csv}，跳过验证")
         else:
-            df_test = pd.read_csv(args.holdout_csv)
-            print_holdout_report(params_gl, params_gp, df_train, df_test)
+            df_test_ext = pd.read_csv(args.holdout_csv)
+            print("\n" + "=" * 70)
+            print(f"外部 holdout 测试集（{len(df_test_ext)} 条）: {args.holdout_csv}")
+            print_holdout_report(params_gl, params_gp, df_train, df_test_ext)
 
     save_params(params_gl, params_gp, args.out_dir)
 

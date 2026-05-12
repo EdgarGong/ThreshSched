@@ -3,9 +3,6 @@ import os
 from typing import Optional, Sequence
 
 
-MAX_ATTENTION_SEQ_LENS_LOG_ITEMS = 128
-
-
 def create_attention_seq_lens_file_logger(
     log_file: str,
     *,
@@ -42,10 +39,7 @@ def format_attention_seq_lens_log(
     seq_lens: Sequence[int],
 ) -> str:
     count = len(seq_lens)
-    seq_lens_preview = list(seq_lens[:MAX_ATTENTION_SEQ_LENS_LOG_ITEMS])
-    preview = ", ".join(str(x) for x in seq_lens_preview)
-    if count > MAX_ATTENTION_SEQ_LENS_LOG_ITEMS:
-        preview += f", ...(+{count - MAX_ATTENTION_SEQ_LENS_LOG_ITEMS} more)"
+    preview = ", ".join(str(x) for x in seq_lens)
 
     dp_rank_msg = dp_rank if dp_rank is not None else attn_dp_rank
     if count == 0:
