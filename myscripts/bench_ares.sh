@@ -1,3 +1,5 @@
+"$(dirname "$0")/record_run_config.sh" "${1:-}"
+
 python3 -m sglang.bench_serving_dplb \
     --backend sglang \
     --dataset-name ares-fig2 \
@@ -7,4 +9,3 @@ python3 -m sglang.bench_serving_dplb \
     --random-range-ratio 0.6 \
     --request-rate 100 \
     --host 127.0.0.1 --port 30000
-

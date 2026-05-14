@@ -472,6 +472,7 @@ class SchedulerOutputProcessorMixin:
         self.token_to_kv_pool_allocator.free_group_end()
 
         self.forward_ct_decode = (self.forward_ct_decode + 1) % (1 << 30)
+        self.maybe_log_attention_seq_lens(batch)
         if self.current_scheduler_metrics_enabled:
             if self.forward_ct_decode % self.server_args.decode_log_interval == 0:
                 self.log_decode_stats(can_run_cuda_graph, running_batch=batch)

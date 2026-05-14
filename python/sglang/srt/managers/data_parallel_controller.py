@@ -76,6 +76,7 @@ class LoadBalanceMethod(Enum):
     TOTAL_TOKENS = auto()
     THRESH_DPLB = auto()
     SBS = auto()
+    GRAHAM_LB = auto()
 
     @classmethod
     def from_str(cls, method: str):
@@ -107,6 +108,13 @@ class DPBudget:
         self.epsilon = 1e-9  # 防除以零
         self.long_seq_threshold = 4096
 
+        # GRAHAM_LB 参数（graham_linear，Qwen3-30B-A3B on A800）
+        # 用真实 shareGPT seq_lens 分布标定（232 条，holdout MAPE 9.9%）
+        self.graham_alpha1 = 9.213426e-07   # ms / token  (L_sum 项)
+        self.graham_alpha2 = 9.226885e-06   # ms / token  (L_max 项)
+        self.graham_alpha3 = 4.103813e-04   # ms / request (BS 项)
+        self.graham_c0     = -5.831988e-03  # ms           (固定开销)
+
     def update_budget(self, load_update: WatchLoadUpdateReq):
         """Update the budget."""
         for load in load_update.loads:
@@ -135,6 +143,8 @@ class DPBudget:
             )
         elif method == LoadBalanceMethod.THRESH_DPLB:
             target_rank = self._dispatch_threshdplb(req)
+        elif method == LoadBalanceMethod.GRAHAM_LB:
+            target_rank = self._dispatch_graham_lb(req)
         elif method == LoadBalanceMethod.SBS:
             target_rank = self._dispatch_sbs(req)
         else:
@@ -275,6 +285,73 @@ class DPBudget:
 
             return best_rank
 
+    def _dispatch_graham_lb(self, req: Req):
+        """GRAHAM_LB 调度方法：阈值前与 THRESH_DPLB 相同；
+        阈值后用 graham_linear 公式估算 decode 延迟作为负载分数：
+          score = α₁·L_sum + α₂·L_max + α₃·BS + c₀
+        选择使全局最大负载最小的 rank（minimax）。
+        """
+        input_len = len(req.input_ids) if req and hasattr(req, "input_ids") else 0
+
+        max_padded_bs = max(self.padded_bss) if self.padded_bss and max(self.padded_bss) > 0 else 0
+
+        if max_padded_bs < self.t:
+            # ===== 阈值前：与 THRESH_DPLB 相同 =====
+            best_rank = None
+            min_score = float("inf")
+            for i in range(self.dp_size):
+                denom = max(self.t - 1 - self.total_requests[i], 0) + self.epsilon
+                score = self.alpha_pre * (self.total_tokens[i] + input_len) + \
+                        self.lambda_val / denom
+                if score < min_score:
+                    min_score = score
+                    best_rank = i
+            return best_rank
+        else:
+            # ===== 阈值后：graham_linear minimax =====
+            def graham_score(l_sum, l_max, bs):
+                return (self.graham_alpha1 * l_sum +
+                        self.graham_alpha2 * l_max +
+                        self.graham_alpha3 * bs +
+                        self.graham_c0)
+
+            current_scores = [
+                graham_score(
+                    self.total_tokens[i],
+                    self.max_seq_lens[i],
+                    self.total_requests[i],
+                )
+                for i in range(self.dp_size)
+            ]
+            max_score = max(current_scores)
+            max_score_rank = current_scores.index(max_score)
+
+            best_rank = None
+            min_max_load = float("inf")
+            best_requests = float("inf")
+
+            for candidate in range(self.dp_size):
+                new_l_sum = self.total_tokens[candidate] + input_len
+                new_l_max = max(self.max_seq_lens[candidate], input_len)
+                new_bs    = self.total_requests[candidate] + 1
+                new_score = graham_score(new_l_sum, new_l_max, new_bs)
+
+                if candidate == max_score_rank:
+                    others = (s for j, s in enumerate(current_scores) if j != candidate)
+                    scenario_max = max(new_score, max(others, default=0.0))
+                else:
+                    scenario_max = max(new_score, max_score)
+
+                if scenario_max < min_max_load or (
+                    scenario_max == min_max_load
+                    and self.total_requests[candidate] < best_requests
+                ):
+                    min_max_load = scenario_max
+                    best_rank = candidate
+                    best_requests = self.total_requests[candidate]
+
+            return best_rank
+
     def _dispatch_sbs(self, req: Req):
         """SBS 调度方法：优先选择请求数最少的进程，相同时选择 token 数最少的。"""
         target_rank = min(
@@ -320,6 +397,7 @@ class DataParallelController:
             LoadBalanceMethod.TOTAL_TOKENS: self.total_tokens_scheduler,
             LoadBalanceMethod.THRESH_DPLB: self.threshdplb_scheduler,
             LoadBalanceMethod.SBS: self.sbs_scheduler,
+            LoadBalanceMethod.GRAHAM_LB: self.graham_lb_scheduler,
         }
         self.dispatching = dispatch_lookup[self.load_balance_method]
 
@@ -741,6 +819,20 @@ class DataParallelController:
                 self.workers
             )
         target_worker = self.dp_budget.dispatch(LoadBalanceMethod.THRESH_DPLB, req)
+        self.workers[target_worker].send_pyobj(req)
+
+    def graham_lb_scheduler(self, req: Req):
+        if self.maybe_external_dp_rank_routing(req):
+            return
+        if (
+            req.bootstrap_room is None
+            and self.server_args.disaggregation_decode_enable_fake_auto
+        ):
+            req.bootstrap_room = self.round_robin_counter
+            self.round_robin_counter = (self.round_robin_counter + 1) % len(
+                self.workers
+            )
+        target_worker = self.dp_budget.dispatch(LoadBalanceMethod.GRAHAM_LB, req)
         self.workers[target_worker].send_pyobj(req)
 
     def sbs_scheduler(self, req: Req):

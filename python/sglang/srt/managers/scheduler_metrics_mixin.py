@@ -30,6 +30,10 @@ from sglang.srt.metrics.collector import (
     compute_routing_key_stats,
 )
 from sglang.srt.utils import get_bool_env_var
+from sglang.srt.utils.attention_seq_len_logging import (
+    create_attention_seq_lens_file_logger,
+    format_attention_seq_lens_log,
+)
 from sglang.srt.utils.device_timer import DeviceTimer
 from sglang.srt.utils.scheduler_status_logger import SchedulerStatusLogger
 
@@ -125,6 +129,22 @@ class SchedulerMetricsMixin:
             self.init_kv_events(self.server_args.kv_events_config)
 
         self.scheduler_status_logger = SchedulerStatusLogger.maybe_create()
+        self.attention_seq_lens_logger = None
+        if self.server_args.attention_seq_lens_log_file:
+            prefix = ""
+            if dp_rank is not None:
+                prefix += f" DP{dp_rank}"
+            if self.server_args.pp_size > 1:
+                prefix += f" PP{pp_rank}"
+            if self.server_args.tp_size > 1:
+                prefix += f" TP{tp_rank}"
+            if self.server_args.ep_size > 1:
+                prefix += f" EP{self.moe_ep_rank}"
+            self.attention_seq_lens_logger = create_attention_seq_lens_file_logger(
+                self.server_args.attention_seq_lens_log_file,
+                prefix=prefix,
+                log_level=self.server_args.log_level,
+            )
 
     def init_kv_events(self: Scheduler, kv_events_config: Optional[str]):
         if self.enable_kv_cache_events:
@@ -353,6 +373,11 @@ class SchedulerMetricsMixin:
         iter_msg = f" [{self.forward_ct}]" if LOG_FORWARD_ITERS else ""
         msg = f"Decode batch{iter_msg}, #running-req: {num_running_reqs}, {token_usage_msg}"
 
+        if num_running_reqs > 0 and batch.seq_lens_cpu is not None:
+            max_seq_len = int(batch.seq_lens_cpu.max().item())
+            avg_seq_len = int(batch.seq_lens_cpu.sum().item()) // num_running_reqs
+            msg += f"max_seq_len: {max_seq_len}, avg_seq_len: {avg_seq_len}, "
+
         if self.spec_algorithm.is_none():
             spec_accept_length = 0
             spec_accept_rate = 0
@@ -463,6 +488,32 @@ class SchedulerMetricsMixin:
 
         if x := self.scheduler_status_logger:
             x.maybe_dump(batch, self.waiting_queue)
+
+    def maybe_log_attention_seq_lens(self: Scheduler, batch: ScheduleBatch):
+        interval = getattr(self.server_args, "attention_seq_lens_log_interval", 0)
+        if interval <= 0 or self.forward_ct_decode % interval != 0:
+            return
+
+        seq_lens_cpu = getattr(batch, "seq_lens_cpu", None)
+        if seq_lens_cpu is None:
+            seq_lens = [int(req.seqlen) for req in batch.reqs]
+        elif hasattr(seq_lens_cpu, "tolist"):
+            seq_lens = [int(x) for x in seq_lens_cpu.tolist()]
+        else:
+            seq_lens = [int(x) for x in seq_lens_cpu]
+
+        msg = format_attention_seq_lens_log(
+            gpu_id=self.gpu_id,
+            dp_rank=self.dp_rank,
+            tp_rank=self.tp_rank,
+            attn_dp_rank=self.attn_dp_rank,
+            attn_tp_rank=self.attn_tp_rank,
+            seq_lens=seq_lens,
+        )
+        if self.attention_seq_lens_logger is not None:
+            self.attention_seq_lens_logger.info(msg)
+        else:
+            logger.info(msg)
 
     def log_batch_result_stats(
         self: Scheduler,
