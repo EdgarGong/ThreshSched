@@ -931,23 +931,11 @@ def get_dataset(args, tokenizer, model_id=None):
             random_sample=True,
         )
     elif args.dataset_name == "mooncake":
-        # For mooncake, we don't generate the prompts here.
-        # We just load the raw trace data. The async generator will handle the rest.
-        if not args.dataset_path:
-            local_path = os.path.join("/tmp", args.mooncake_workload + "_trace.jsonl")
-        else:
-            local_path = args.dataset_path
-
-        if not os.path.exists(local_path):
-            download_and_cache_file(
-                MOONCAKE_DATASET_URL[args.mooncake_workload], local_path
-            )
-
-        with open(local_path, "r") as f:
-            all_requests_data = [json.loads(line) for line in f if line.strip()]
-
-        # Limit the number of requests based on --num-prompts
-        input_requests = all_requests_data[: args.num_prompts]
+        input_requests = sample_mooncake_requests(
+            args=args,
+            tokenizer=tokenizer,
+            return_text=not tokenize_prompt,
+        )
     elif args.dataset_name == "custom":
         assert not tokenize_prompt
         input_requests = sample_custom_requests(
@@ -1109,80 +1097,103 @@ class DatasetRow:
             self.vision_prompt_len = 0
 
 
-async def get_mooncake_request_over_time(
-    input_requests: List[Dict],
+def _resolve_mooncake_trace_path(args) -> str:
+    workload = getattr(args, "mooncake_workload", "conversation")
+    trace_file = getattr(args, "mooncake_trace_file", None)
+    dataset_path = getattr(args, "dataset_path", "")
+    if not trace_file:
+        trace_file = (
+            "mooncake_trace.jsonl"
+            if workload == "mooncake"
+            else f"{workload}_trace.jsonl"
+        )
+
+    if dataset_path:
+        path = Path(dataset_path).expanduser()
+        if path.is_dir():
+            path = path / trace_file
+        return str(path)
+
+    local_path = os.path.join("/tmp", trace_file)
+    if not os.path.exists(local_path):
+        download_and_cache_file(MOONCAKE_DATASET_URL[workload], local_path)
+    return local_path
+
+
+def _build_mooncake_prompt(
     tokenizer: PreTrainedTokenizerBase,
-    slowdown_factor: float,
-    num_rounds: int,
-) -> AsyncGenerator[DatasetRow, None]:
-    """
-    An async generator that yields requests based on the timestamps in the Mooncake trace file,
-    with support for multi-round sessions.
-    """
-    if not input_requests:
-        return
+    input_len: int,
+    hash_ids: List[int],
+    return_text: bool,
+) -> Union[str, List[int]]:
+    vocab_size = getattr(tokenizer, "vocab_size", None)
+    if vocab_size and input_len > 0:
+        offset = sum(int(hash_id) for hash_id in hash_ids) % vocab_size
+        input_ids = [(offset + i) % vocab_size for i in range(input_len)]
+        return tokenizer.decode(input_ids) if return_text else input_ids
 
-    input_requests.sort(key=lambda r: r["timestamp"])
+    prefix = " ".join(f"mooncake_hash_{hash_id}" for hash_id in hash_ids)
+    if prefix:
+        prefix += " "
+    tokens = (prefix + " ".join(["mooncake"] * max(input_len, 1))).split()
+    prompt = " ".join(tokens[:input_len])
+    if return_text:
+        return prompt
+    return tokenizer.encode(prompt)[:input_len]
 
-    start_time = time.perf_counter()
-    trace_start_time_ms = input_requests[0]["timestamp"]
 
-    for record in input_requests:
-        # Calculate when this entire session should start
-        relative_arrival_time_s = (record["timestamp"] - trace_start_time_ms) / 1000.0
-        target_arrival_time_s = relative_arrival_time_s * slowdown_factor
+def sample_mooncake_requests(
+    args,
+    tokenizer: PreTrainedTokenizerBase,
+    return_text: bool = True,
+) -> List[DatasetRow]:
+    trace_path = _resolve_mooncake_trace_path(args)
+    input_requests: List[DatasetRow] = []
 
-        current_elapsed_time_s = time.perf_counter() - start_time
-        sleep_duration_s = target_arrival_time_s - current_elapsed_time_s
-        if sleep_duration_s > 0:
-            await asyncio.sleep(sleep_duration_s)
+    with open(trace_path, "r", encoding="utf-8") as f:
+        for line_no, line in enumerate(f, start=1):
+            if len(input_requests) == args.num_prompts:
+                break
+            line = line.strip()
+            if not line:
+                continue
 
-        # Once the session starts, generate all rounds for it as a burst
-        # This simulates a user engaging in a multi-turn conversation
-
-        # Base user query constructed from hash_ids
-        user_query_base = ""
-        hash_ids = record.get("hash_ids", [])
-        for hash_id in hash_ids:
-            user_query_base += f"{hash_id}" + " ".join(
-                ["hi"] * 128
-            )  # Shorter for multi-round
-        user_query_base += "Tell me a story based on this context."
-
-        output_len_per_round = record.get("output_length", 256)
-        chat_history = []
-
-        for i in range(num_rounds):
-            # Add user query for the current round
-            chat_history.append(
-                {"role": "user", "content": f"Round {i + 1}: {user_query_base}"}
-            )
-
-            # Form the full prompt from history
+            record = json.loads(line)
             try:
-                full_prompt_text = tokenizer.apply_chat_template(
-                    chat_history,
-                    tokenize=False,
-                    add_generation_prompt=True,
-                    return_dict=False,
-                )
-            except Exception:
-                full_prompt_text = "\n".join(
-                    [f"{msg['role']}: {msg['content']}" for msg in chat_history]
-                )
+                timestamp = float(record["timestamp"])
+                input_len = int(record["input_length"])
+                output_len = int(record["output_length"])
+            except KeyError as exc:
+                raise ValueError(
+                    f"{trace_path}:{line_no} missing {exc.args[0]!r}"
+                ) from exc
 
-            prompt_len = len(tokenizer.encode(full_prompt_text))
+            if input_len < 0 or output_len < 0:
+                raise ValueError(f"{trace_path}:{line_no} has negative token length")
 
-            yield DatasetRow(
-                prompt=full_prompt_text,
-                prompt_len=prompt_len,
-                output_len=output_len_per_round,
+            hash_ids = [int(hash_id) for hash_id in record.get("hash_ids", [])]
+            prompt = _build_mooncake_prompt(
+                tokenizer=tokenizer,
+                input_len=input_len,
+                hash_ids=hash_ids,
+                return_text=return_text,
+            )
+            input_requests.append(
+                DatasetRow(
+                    prompt=prompt,
+                    prompt_len=input_len,
+                    output_len=output_len,
+                    timestamp=timestamp,
+                )
             )
 
-            # Add a placeholder assistant response for the next round's context
-            # We use a placeholder because we don't know the real response
-            placeholder_response = " ".join(["story"] * output_len_per_round)
-            chat_history.append({"role": "assistant", "content": placeholder_response})
+    if not input_requests:
+        raise ValueError(f"No Mooncake requests loaded from {trace_path}")
+
+    print(f"Loaded Mooncake trace: {trace_path}")
+    print(f"#Input tokens: {np.sum([x.prompt_len for x in input_requests])}")
+    print(f"#Output tokens: {np.sum([x.output_len for x in input_requests])}")
+    return input_requests
 
 
 def sample_mmmu_requests(
@@ -3084,6 +3095,10 @@ async def get_request(
             await asyncio.sleep(interval)
 
 
+def should_use_trace_timestamps(args, use_trace_timestamps: bool) -> bool:
+    return bool(use_trace_timestamps)
+
+
 def calculate_metrics(
     input_requests: List[DatasetRow],
     outputs: List[RequestFuncOutput],
@@ -3557,32 +3572,7 @@ async def benchmark(
     # Warmup
     print(f"Starting warmup with {warmup_requests} sequences...")
 
-    # Handle the data structure difference for the warmup request
-    if args.dataset_name == "mooncake":
-        # For mooncake, input_requests is a list of dicts.
-        # We need to build a temporary DatasetRow for the warmup phase.
-        warmup_record = input_requests[0]
-
-        # Build prompt from hash_ids, just like in the async generator
-        hash_ids = warmup_record.get("hash_ids", [])
-        prompt_text = ""
-        for hash_id in hash_ids:
-            prompt_text += f"{hash_id}" + " ".join(["hi"] * 512)
-        prompt_text += "Can you tell me a detailed story in 1000 words?"
-
-        output_len = warmup_record.get("output_length", 32)
-        prompt_len = len(tokenizer.encode(prompt_text))
-
-        # Create a temporary DatasetRow object for warmup
-        test_request = DatasetRow(
-            prompt=prompt_text,
-            prompt_len=prompt_len,
-            output_len=output_len,
-            image_data=None,  # Mooncake doesn't have image data
-        )
-    else:
-        # For all other datasets, input_requests is a list of DatasetRow objects
-        test_request = input_requests[0]
+    test_request = input_requests[0]
 
     if lora_names is not None and len(lora_names) != 0:
         lora_name = lora_names[0]
@@ -3654,19 +3644,15 @@ async def benchmark(
     benchmark_start_time = time.perf_counter()
     tasks: List[asyncio.Task] = []
     pbar_total = len(input_requests)
-    if (
-        backend == "sglang" and args.dataset_name == "mooncake"
-    ):  # Assuming mooncake is mainly for sglang or similar backends
-        print("Using time-based Mooncake request scheduler, ignoring --request-rate.")
-        request_generator = get_mooncake_request_over_time(
-            input_requests, tokenizer, mooncake_slowdown_factor, mooncake_num_rounds
-        )
-        print(
-            f"Starting Mooncake trace replay. Sessions: {len(input_requests)}, Rounds per session: {mooncake_num_rounds}. Slowdown factor: {mooncake_slowdown_factor}"
-        )
-        pbar_total *= args.mooncake_num_rounds
-    else:
-        request_generator = get_request(input_requests, request_rate)
+    use_trace_timestamps = should_use_trace_timestamps(args, use_trace_timestamps)
+    if args.dataset_name == "mooncake" and use_trace_timestamps:
+        print("Using Mooncake trace timestamps for request scheduling.")
+    request_generator = get_request(
+        input_requests,
+        request_rate,
+        use_trace_timestamps=use_trace_timestamps,
+        slowdown_factor=mooncake_slowdown_factor,
+    )
 
     # Prepare LoRA request distribution parameters
     if lora_request_distribution == "distinct":
@@ -4593,8 +4579,8 @@ if __name__ == "__main__":
         type=float,
         default=1.0,
         help="Slowdown factor for replaying the mooncake trace. "
-        "A value of 2.0 means the replay is twice as slow. "
-        "NOTE: --request-rate is IGNORED in mooncake mode.",
+        "Only applies when --use-trace-timestamps is set. "
+        "A value of 2.0 means the replay is twice as slow.",
     )
     mooncake_group.add_argument(
         "--mooncake-num-rounds",
@@ -4613,7 +4599,13 @@ if __name__ == "__main__":
             "synthetic",
             "toolagent",
         ],
-        help="Underlying workload for the mooncake dataset.",
+        help="Underlying workload for downloading/caching when --dataset-path is not set.",
+    )
+    mooncake_group.add_argument(
+        "--mooncake-trace-file",
+        type=str,
+        default="conversation_trace.jsonl",
+        help="Mooncake JSONL trace filename used when --dataset-path points to a directory.",
     )
     parser.add_argument(
         "--tag", type=str, default=None, help="The tag to be dumped to output."
