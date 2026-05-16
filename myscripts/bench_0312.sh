@@ -1,4 +1,4 @@
-"$(dirname "$0")/record_run_config.sh" "${1:-}"
+"$(dirname "$0")/record_run_config.sh" "${1:-}" "$0"
 
 python3 -m sglang.bench_serving \
   --backend sglang \
