@@ -5,7 +5,9 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
+from sglang import bench_serving_dplb
 from sglang.bench_serving import parse_custom_headers, run_benchmark
 from sglang.srt.utils import kill_process_tree
 from sglang.test.ci.ci_register import register_amd_ci, register_cuda_ci
@@ -179,6 +181,24 @@ class TestBenchServingCustomHeaders(CustomTestCase):
         headers = generate_reqs[0]["headers"]
         self.assertEqual(headers.get("X-Custom-Test"), "TestValue123")
         self.assertEqual(headers.get("X-Another"), "AnotherVal")
+
+
+class TestBenchServingDPLBMooncakeScheduling(CustomTestCase):
+    def test_mooncake_uses_request_rate_by_default(self):
+        self.assertFalse(
+            bench_serving_dplb.should_use_trace_timestamps(
+                SimpleNamespace(dataset_name="mooncake"),
+                use_trace_timestamps=False,
+            )
+        )
+
+    def test_mooncake_can_replay_trace_when_requested(self):
+        self.assertTrue(
+            bench_serving_dplb.should_use_trace_timestamps(
+                SimpleNamespace(dataset_name="mooncake"),
+                use_trace_timestamps=True,
+            )
+        )
 
 
 if __name__ == "__main__":
