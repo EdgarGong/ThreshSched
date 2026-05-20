@@ -18,7 +18,7 @@ Graham-bound 代价模型一体化标定 + 验证脚本
   python3 graham_calibrate.py --holdout-csv wave_sim_results_seq_lens_log_actual/wave_sim_data.csv
 
   # B：用真实 log 数据训练，内部 80/20 随机划分做验证
-  python3 graham_calibrate.py --train-csv real_seqlens_measured/measured_data.csv
+  python3 graham_calibrate.py --train-csv real_seqlens_measured/measured_data.csv --min-bs 52
 
   # B + 外部 holdout（train-csv 全部用于训练，holdout-csv 作为独立测试集）
   python3 graham_calibrate.py --train-csv real_seqlens_measured/measured_data.csv \\
@@ -185,6 +185,25 @@ def residual_corrs(df: pd.DataFrame, residual: np.ndarray):
     return result
 
 
+def filter_min_bs(df: pd.DataFrame, min_bs: int, dataset_name: str) -> pd.DataFrame:
+    """过滤低 batch-size 样本；min_bs <= 0 时关闭过滤。"""
+    if min_bs <= 0:
+        return df
+    if "BS" not in df.columns:
+        raise ValueError(f"{dataset_name} csv missing required column: BS")
+
+    before = len(df)
+    filtered = df[df["BS"] >= min_bs].reset_index(drop=True)
+    after = len(filtered)
+    print(f"  {dataset_name} BS 过滤: BS >= {min_bs}，保留 {after}/{before} 条")
+    if after == 0:
+        raise ValueError(
+            f"{dataset_name} has no rows after applying BS >= {min_bs}; "
+            "lower --min-bs or check the input CSV"
+        )
+    return filtered
+
+
 # ─── 报告 ──────────────────────────────────────────────────────────────────────
 
 def print_fit_report(params_gl, params_gp, df_train: pd.DataFrame) -> None:
@@ -308,6 +327,8 @@ def parse_args():
                    help="外部 holdout 测试集 CSV；指定后该 CSV 仅用于评估，不参与拟合")
     p.add_argument("--test-split", type=float, default=0.2,
                    help="当使用 --train-csv 且无 --holdout-csv 时，内部划分的测试集比例（默认 0.2）")
+    p.add_argument("--min-bs", type=int, default=0,
+                   help="真实 log CSV 中参与拟合/验证的最小 BS，<=0 表示不过滤（默认 40）")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--skip-gpu", action="store_true",
                    help="跳过 GPU 测量，加载已有 calibration_data.csv（仅合成模式有效）")
@@ -325,6 +346,7 @@ def main():
         print(f"加载真实 log 训练数据: {args.train_csv}")
         df_all = pd.read_csv(args.train_csv)
         print(f"  共 {len(df_all)} 条记录")
+        df_all = filter_min_bs(df_all, args.min_bs, "train")
 
         if args.holdout_csv:
             # 外部 holdout 指定时，全量用于训练
@@ -364,6 +386,7 @@ def main():
             print(f"\n警告: holdout CSV 不存在: {args.holdout_csv}，跳过验证")
         else:
             df_test_ext = pd.read_csv(args.holdout_csv)
+            df_test_ext = filter_min_bs(df_test_ext, args.min_bs, "holdout")
             print("\n" + "=" * 70)
             print(f"外部 holdout 测试集（{len(df_test_ext)} 条）: {args.holdout_csv}")
             print_holdout_report(params_gl, params_gp, df_train, df_test_ext)

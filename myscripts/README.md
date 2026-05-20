@@ -169,5 +169,6 @@ python3 measure_real_seqlens.py \
     --out-csv real_seqlens_measured/measured_data.csv
 python3 graham_calibrate.py \
     --train-csv real_seqlens_measured/measured_data.csv \
-    --out-dir graham_calibrate_results_reallog
+    --out-dir graham_calibrate_results_reallog \
+    --min-bs 52
 ```

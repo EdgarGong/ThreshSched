@@ -105,10 +105,10 @@ class DPBudget:
 
         # GRAHAM_LB 参数（graham_linear，Qwen3-30B-A3B on A800）
         # 用 Mooncake total_tokens_20000 真实 seq_lens 分布标定（holdout MAPE 2.691%）
-        self.graham_alpha1 = 1.189018e-06   # ms / token  (L_sum 项)
-        self.graham_alpha2 = 6.842882e-06   # ms / token  (L_max 项)
-        self.graham_alpha3 = 1.035083e-03   # ms / request (BS 项)
-        self.graham_c0     = -7.315208e-02  # ms           (固定开销)
+        self.graham_alpha1 = 8.072246e-07   # ms / token  (L_sum 项)
+        self.graham_alpha2 = 1.170087e-05   # ms / token  (L_max 项)
+        self.graham_alpha3 = 7.794456e-04   # ms / request (BS 项)
+        self.graham_c0     = 1.187949e-02  # ms           (固定开销)
 
     def update_budget(self, load_update: WatchLoadUpdateReq):
         """Update the budget."""
