@@ -109,11 +109,11 @@ class DPBudget:
         self.long_seq_threshold = 4096
 
         # GRAHAM_LB 参数（graham_linear，Qwen3-30B-A3B on A800）
-        # 用真实 shareGPT seq_lens 分布标定（232 条，holdout MAPE 9.9%）
-        self.graham_alpha1 = 9.213426e-07   # ms / token  (L_sum 项)
-        self.graham_alpha2 = 9.226885e-06   # ms / token  (L_max 项)
-        self.graham_alpha3 = 4.103813e-04   # ms / request (BS 项)
-        self.graham_c0     = -5.831988e-03  # ms           (固定开销)
+        # 用 Mooncake total_tokens_20000 真实 seq_lens 分布标定（holdout MAPE 2.691%）
+        self.graham_alpha1 = 8.072246e-07   # ms / token  (L_sum 项)
+        self.graham_alpha2 = 1.170087e-05   # ms / token  (L_max 项)
+        self.graham_alpha3 = 7.794456e-04   # ms / request (BS 项)
+        self.graham_c0     = 1.187949e-02  # ms           (固定开销)
 
     def update_budget(self, load_update: WatchLoadUpdateReq):
         """Update the budget."""

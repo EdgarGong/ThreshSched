@@ -37,4 +37,4 @@ echo "[pytorch_trace] output_dir=$OUTPUT_DIR"
 
 NO_PROXY=127.0.0.1 curl -X POST http://127.0.0.1:30000/start_profile \
   -H "Content-Type: application/json" \
-  -d "{\"output_dir\":\"$OUTPUT_DIR\",\"start_step\":10000,\"num_steps\":5000,\"activities\":[\"GPU\"],\"merge_profiles\":false}"
+  -d "{\"output_dir\":\"$OUTPUT_DIR\",\"start_step\":5000,\"num_steps\":5000,\"activities\":[\"GPU\"],\"merge_profiles\":false}"

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 TRACE_DIR="${MOONCAKE_TRACE_DIR:-/ssd/lxy/datasets/mooncake/FAST25-release/traces}"
-TRACE_FILE="${1:-conversation_trace_max_30000.jsonl}"
+TRACE_FILE="${1:-conversation_trace_x10_half.jsonl}"
 NUM_PROMPTS="${NUM_PROMPTS:-99999}"
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-30000}"
@@ -16,4 +16,4 @@ python3 -m sglang.bench_serving_dplb \
     --tokenize-prompt \
     --host "${HOST}" \
     --port "${PORT}" \
-    --request-rate 65
+    --request-rate 18

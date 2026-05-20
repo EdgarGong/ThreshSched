@@ -6,6 +6,7 @@
 # "adaptive",
 # "thresh_dplb",
 # "sbs",
+# "graham_lb",
 
 RUN_PATH=""
 LOAD_BALANCE_METHOD="thresh_dplb"

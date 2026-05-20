@@ -98,7 +98,9 @@ zsh myscripts/bench_long_skewed.sh      # 长尾偏斜分布
 zsh myscripts/bench_glm.sh
 ```
 
-每个 bench 脚本启动时都会自动调用 `record_run_config.sh`，把当前所有脚本的内容快照保存到输出目录，方便事后复现实验。
+每个 bench 脚本启动时都会自动调用 `record_run_config.sh`，把本次实验实际使用的
+`fake_decode.sh`、`pytorch_trace.sh` 和当前这个 bench 脚本内容快照保存到输出目录，
+方便事后确认运行配置和数据集。不会记录其它没有运行的 bench 脚本。
 
 **输出**：`tmp/<YYYYMMDD>/<路径>/run_config_<时间戳>.md`（脚本快照）
 
@@ -137,7 +139,7 @@ python3 myscripts/parse_pytorch_trace.py \
 ```
 
 ### `record_run_config.sh`
-把所有 `bench_*.sh` 和 `fake_decode.sh` 的内容快照保存到输出目录，bench 脚本会自动调用它，一般不需要手动跑。
+把本次实验实际使用的 `fake_decode.sh`、`pytorch_trace.sh` 和当前 bench 脚本内容快照保存到输出目录，bench 脚本会自动调用它，一般不需要手动跑。
 
 ### `plot_*.py`
 可视化脚本：
@@ -167,5 +169,6 @@ python3 measure_real_seqlens.py \
     --out-csv real_seqlens_measured/measured_data.csv
 python3 graham_calibrate.py \
     --train-csv real_seqlens_measured/measured_data.csv \
-    --out-dir graham_calibrate_results_reallog
+    --out-dir graham_calibrate_results_reallog \
+    --min-bs 52
 ```
