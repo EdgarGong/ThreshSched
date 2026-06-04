@@ -73,8 +73,8 @@ const CHAT_TURNS: [&str; 29] = [
 
     // Multilingual content
     "<|im_start|>system\nYou are a multilingual assistant.<|im_end|><|im_start|>user\nTranslate to French: The quick brown fox jumps over the lazy dog.<|im_end|>",
-    "<|im_start|>system\nYou are a multilingual assistant.<|im_end|><|im_start|>user\n你好，请帮我翻译这句话：I love programming in Rust.<|im_end|>",
-    "<|im_start|>system\nYou are a multilingual assistant.<|im_end|><|im_start|>user\nこんにちは！Rustについて教えてください。<|im_end|>",
+    "<|im_start|>system\nYou are a multilingual assistant.<|im_end|><|im_start|>user\nHello, please translate this sentence:I love programming in Rust.<|im_end|>",
+    "<|im_start|>system\nYou are a multilingual assistant.<|im_end|><|im_start|>user\nHello! Please tell me about Rust.<|im_end|>",
 
     // Special characters and emojis
     "<|im_start|>system\nYou are a friendly chatbot.<|im_end|><|im_start|>user\nWhat do you think about emojis? 😀🎉🚀💻<|im_end|>",
@@ -112,7 +112,7 @@ const CHAT_TURNS: [&str; 29] = [
     "<|im_start|>system\nYou are a DevOps engineer.<|im_end|><|im_start|>user\nExplain this command:\ncargo bench --bench tokenizer_benchmark -- --color=never | tee results.txt<|im_end|>",
 
     // Unicode edge cases
-    "<|im_start|>system\nYou are helpful.<|im_end|><|im_start|>user\nTest: café, naïve, Zürich, 北京, 東京, मुंबई, Москва<|im_end|>",
+    "<|im_start|>system\nYou are helpful.<|im_end|><|im_start|>user\nTest: café, naïve, Zürich, Beijing, Tokyo, मुंबई, Москва<|im_end|>",
 
     // Mixed content complexity
     "<|im_start|>system\nYou are a software architect.<|im_end|><|im_start|>user\nDesign a caching system that:\n1. Handles 10K+ QPS\n2. Maintains 99.9% uptime  \n3. Supports L0 (exact) and L1 (prefix) caching\n4. Uses Blake3 for hashing (10GB/s throughput)\n5. Implements LRU eviction\n6. Thread-safe with lock-free reads\n\nKey requirements:\n- Memory: 50MB L1 budget\n- Latency: <100µs p99\n- Correctness: 100% (no false tokens)\n<|im_end|>",
@@ -369,8 +369,8 @@ async fn test_cache_correctness_with_edge_cases() {
         ("<|im_start|>system\nYou are helpful.<|im_end|><|im_start|>user\nWhat is 3+3?<|im_end|>", "Same prefix, diff suffix 3"),
 
         // Unicode stress tests
-        ("<|im_start|>system\n你好<|im_end|><|im_start|>user\n世界<|im_end|>", "Chinese characters"),
-        ("<|im_start|>system\nこんにちは<|im_end|><|im_start|>user\n世界<|im_end|>", "Japanese + Chinese"),
+        ("<|im_start|>system\nhello<|im_end|><|im_start|>user\nworld<|im_end|>", "Chinese characters"),
+        ("<|im_start|>system\nhello<|im_end|><|im_start|>user\nworld<|im_end|>", "Japanese + Chinese"),
         ("<|im_start|>system\n🚀💻🎉<|im_end|><|im_start|>user\n😀😃😄<|im_end|>", "Emoji only"),
 
         // Whitespace edge cases

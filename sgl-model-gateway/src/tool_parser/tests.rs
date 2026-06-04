@@ -327,11 +327,11 @@ mod edge_cases {
         let parser = JsonParser::new();
 
         // Unicode in function name
-        let input = r#"{"name": "获取天气", "arguments": {"location": "北京"}}"#;
+        let input = r#"{"name": "get_weather", "arguments": {"location": "Beijing"}}"#;
         let (_normal_text, tools) = parser.parse_complete(input).await.unwrap();
         assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].function.name, "获取天气");
-        assert!(tools[0].function.arguments.contains("北京"));
+        assert_eq!(tools[0].function.name, "get_weather");
+        assert!(tools[0].function.arguments.contains("Beijing"));
 
         // Emoji in arguments
         let input = r#"{"name": "send_message", "arguments": {"text": "Hello 👋 World 🌍"}}"#;

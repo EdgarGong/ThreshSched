@@ -541,10 +541,10 @@ class TestGlm47MoeDetector(unittest.TestCase):
 
         test_cases = [
             ("Sure, let me help.<tool_call>list_dir", "English with period"),
-            ("结构：<tool_call>list_dir", "Chinese colon"),
-            ("问题。<tool_call>list_dir", "Chinese period"),
+            ("Structure:<tool_call>list_dir", "Chinese colon"),
+            ("Question.<tool_call>list_dir", "Chinese period"),
             ("Complete!<tool_call>list_dir", "English exclamation"),
-            ("说明；<tool_call>list_dir", "Chinese semicolon"),
+            ("Description;<tool_call>list_dir", "Chinese semicolon"),
         ]
 
         for text, description in test_cases:

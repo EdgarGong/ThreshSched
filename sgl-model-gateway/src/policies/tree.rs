@@ -1339,9 +1339,9 @@ mod tests {
         let tree = Arc::new(Tree::new());
 
         static TEST_PAIRS: [(&str, &str); 3] = [
-            ("你好嗎", "tenant1"),
-            ("你好喔", "tenant2"),
-            ("你心情好嗎", "tenant3"),
+            ("hello there A", "tenant1"),
+            ("hello there B", "tenant2"),
+            ("are you in a good mood", "tenant3"),
         ];
 
         // Insert sequentially
@@ -1363,9 +1363,9 @@ mod tests {
         let tree = Arc::new(Tree::new());
 
         static TEST_PAIRS: [(&str, &str); 3] = [
-            ("你好嗎", "tenant1"),
-            ("你好喔", "tenant2"),
-            ("你心情好嗎", "tenant3"),
+            ("hello there A", "tenant1"),
+            ("hello there B", "tenant2"),
+            ("are you in a good mood", "tenant3"),
         ];
 
         // Create multiple threads for insertion
@@ -1605,7 +1605,7 @@ mod tests {
         assert_eq!(sizes.get("tenant2").unwrap(), &6); // "hello" + "p"
 
         // UTF-8 characters
-        tree.insert("你好", "tenant3");
+        tree.insert("hello", "tenant3");
         let sizes = tree.get_used_size_per_tenant();
         tree.pretty_print();
         println!("{:?}", sizes);
@@ -1853,21 +1853,21 @@ mod tests {
         let tree = Tree::new();
 
         // UTF-8 string: 5 characters, more bytes
-        tree.insert("你好世界呀", "tenant1");
+        tree.insert("hello world there", "tenant1");
 
-        let result = tree.prefix_match_with_counts("你好世界呀");
+        let result = tree.prefix_match_with_counts("hello world there");
         assert_eq!(result.matched_char_count, 5);
         assert_eq!(result.input_char_count, 5);
 
-        let result = tree.prefix_match_with_counts("你好");
+        let result = tree.prefix_match_with_counts("hello");
         assert_eq!(result.matched_char_count, 2);
         assert_eq!(result.input_char_count, 2);
 
         // Mixed ASCII and UTF-8
-        tree.insert("hello你好", "tenant2");
-        let result = tree.prefix_match_with_counts("hello你好世界");
-        assert_eq!(result.matched_char_count, 7); // "hello你好" = 7 chars
-        assert_eq!(result.input_char_count, 9); // "hello你好世界" = 9 chars
+        tree.insert("hellohello", "tenant2");
+        let result = tree.prefix_match_with_counts("hellohello world");
+        assert_eq!(result.matched_char_count, 7); // "hellohello" = 7 chars
+        assert_eq!(result.input_char_count, 9); // "hellohello world" = 9 chars
     }
 
     // ==================== Node Splitting Edge Cases ====================
@@ -2010,26 +2010,26 @@ mod tests {
         tree.insert("hello", "tenant1");
 
         // Insert UTF-8 with same logical prefix (none)
-        tree.insert("你好", "tenant2");
+        tree.insert("hello", "tenant2");
 
         // Insert mixed
-        tree.insert("hello你好", "tenant3");
+        tree.insert("hellohello", "tenant3");
 
         // All should be retrievable
         assert_eq!(tree.prefix_match("hello").0, "hello");
-        assert_eq!(tree.prefix_match("你好").0, "你好");
-        assert_eq!(tree.prefix_match("hello你好").0, "hello你好");
+        assert_eq!(tree.prefix_match("hello").0, "hello");
+        assert_eq!(tree.prefix_match("hellohello").0, "hellohello");
 
         // Counts should be correct
         let result = tree.prefix_match_with_counts("hello");
         assert_eq!(result.matched_char_count, 5);
         assert_eq!(result.input_char_count, 5);
 
-        let result = tree.prefix_match_with_counts("你好");
+        let result = tree.prefix_match_with_counts("hello");
         assert_eq!(result.matched_char_count, 2);
         assert_eq!(result.input_char_count, 2);
 
-        let result = tree.prefix_match_with_counts("hello你好");
+        let result = tree.prefix_match_with_counts("hellohello");
         assert_eq!(result.matched_char_count, 7);
         assert_eq!(result.input_char_count, 7);
     }

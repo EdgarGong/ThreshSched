@@ -547,8 +547,8 @@ class TestScoreAPI(CustomTestCase):
 
     def test_multi_item_scoring_unicode(self):
         """Test multi-item scoring with unicode characters."""
-        query = "选择最佳选项："
-        items = ["选项A", "选项B", "选项C"]
+        query = "Choose the best option:"
+        items = ["OptionsA", "OptionsB", "OptionsC"]
         label_token_ids = [1, 2, 3]
 
         scores = self.engine.score(

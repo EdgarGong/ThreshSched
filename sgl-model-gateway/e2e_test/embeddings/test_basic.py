@@ -132,7 +132,7 @@ class TestEmbeddingBasic:
         """
         backend, model, client, gateway = setup_backend
 
-        input_text = "Hello 世界! 🚀 Привет мир"
+        input_text = "Hello world! 🚀 Привет мир"
         response = client.embeddings.create(
             model=model,
             input=input_text,

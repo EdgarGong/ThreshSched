@@ -22,7 +22,7 @@ def _load_font(font_paths, fallback_name):
     return fallback_name
 
 
-# 字体常量
+# Font constants
 FONT_SIMSUN = _load_font(
     [
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
@@ -38,7 +38,7 @@ FONT_TIMES = _load_font(
 )
 
 
-# --- 全局配置 ---
+# --- Global configuration ---
 PAGE_BLOCK_SIZE = 16
 NUM_KV_HEADS = 4
 NUM_QO_HEADS = 32
@@ -91,53 +91,53 @@ def run_decode_kernel(batch_size, seq_lens_tensor):
 
 def generate_random_seq_lens(batch_size, L_mean, L_max, seed=None):
     """
-    生成随机分布的序列长度，满足:
-    - 总和 ≈ batch_size * L_mean
-    - 最大值 = L_max
-    - 分布较为随机
+    Generate randomly distributed sequence lengths satisfying:
+    - sum ~= batch_size * L_mean
+    - max value = L_max
+    - distribution is fairly random
     """
     if seed is not None:
         np.random.seed(seed)
 
-    # 生成随机序列长度
-    # 使用截断的正态分布或均匀分布
-    # 范围：[L_min, L_max]，均值约 L_mean
+    # Generate random sequence lengths
+    # Use a truncated normal or uniform distribution
+    # Range:[L_min, L_max], mean approximately L_mean
 
-    # 方法：先生成随机数，然后缩放到满足约束
-    # 生成 [0.3, 1.0] 范围的随机比例，然后有一个最大的 L_max
+    # Method: generate random numbers first, then scale to satisfy constraints
+    # Generate random ratios in [0.3, 1.0], then include one maximum L_max
 
-    n_long = 2  # 保持2个长请求为 L_max
+    n_long = 2 # Keep two long requests at L_max
     n_rest = batch_size - n_long
 
-    # 其余请求的长度随机分布在 [L_min, L_max * 0.8] 范围内
+    # Randomly distribute the remaining request lengths in [L_min, L_max * 0.8]
     L_min = 500
-    L_max_rest = int(L_max * 0.7)  # 其他请求不超过 L_max 的 70%
+    L_max_rest = int(L_max * 0.7) # Other requests do not exceed 70% of L_max
 
-    # 生成随机长度
+    # Generate random lengths
     random_lens = np.random.uniform(L_min, L_max_rest, n_rest).astype(int)
 
-    # 计算剩余需要分配的 tokens
+    # Compute remaining tokens to allocate
     remaining_target = batch_size * L_mean - n_long * L_max
     current_sum = random_lens.sum()
 
-    # 缩放以接近目标
+    # Scale to approach the target
     if current_sum > 0:
         scale = remaining_target / current_sum
         random_lens = np.clip((random_lens * scale).astype(int), L_min, None)
 
-    # 组合序列长度
+    # Combine sequence lengths
     seq_lens = np.concatenate([[L_max] * n_long, random_lens])
 
-    # 微调以精确达到目标总和
+    # Fine-tune to hit the target total exactly
     target_total = batch_size * L_mean
     current_total = seq_lens.sum()
     diff = target_total - current_total
 
-    # 将差值均匀分配
+    # Distribute the difference evenly
     if diff != 0:
         adjust_per_req = int(diff / n_rest)
         seq_lens[n_long:] += adjust_per_req
-        # 处理余数
+        # Handle the remainder
         remainder = int(diff - adjust_per_req * n_rest)
         for i in range(abs(remainder)):
             idx = n_long + i
@@ -149,15 +149,15 @@ def generate_random_seq_lens(batch_size, L_mean, L_max, seed=None):
 
 def run_experiment_sweep_mean():
     """
-    探究最大长度固定时、L_mean变化时是否有变化
+    Study whether latency changes when the max length is fixed and L_mean changes
     IF = (L_max / L_mean) - 1
     batch_size = 80
-    L_max 最大 100k
+    L_max maximum 100k
     """
     BATCH_SIZE = 80
     # L_MEAN = 2500  # 200k / 80 = 2500
-    L_MAX = 6000 # 固定最大长度
-    L_MAX_LIMIT = 100000  # 单请求最大长度限制
+    L_MAX = 6000 # fixed maximum length
+    L_MAX_LIMIT = 100000 # Maximum length limit for a single request
 
     # IF_values = [0, 2, 4, 8, 16]
     L_MEAN_values = [1000, 2000, 3000, 4000]
@@ -169,10 +169,10 @@ def run_experiment_sweep_mean():
 
     for L_mean in L_MEAN_values:
         print(f">>> Testing L_mean = {L_mean}")
-        
+
         seq_lens = generate_random_seq_lens(BATCH_SIZE, L_mean, L_MAX, seed=L_mean*42)
 
-        # 计算统计信息
+        # Compute statistics
         actual_mean = seq_lens.sum().item() / BATCH_SIZE
         total_tokens = seq_lens.sum().item()
         actual_max = seq_lens.max().item()
@@ -201,14 +201,14 @@ def run_experiment_sweep_mean():
 
 def run_experiment():
     """
-    探究随机分布下 IF 对耗时的影响
+    Study how IF affects latency under a random distribution
     IF = (L_max / L_mean) - 1
-    batch_size = 80, L_mean = 2500 (总tokens=200k)
-    L_max 最大 100k
+    batch_size = 80, L_mean = 2500 (total tokens=200k)
+    L_max maximum 100k
     """
     BATCH_SIZE = 80
     L_MEAN = 2500  # 200k / 80 = 2500
-    L_MAX_LIMIT = 100000  # 单请求最大长度限制
+    L_MAX_LIMIT = 100000 # Maximum length limit for a single request
 
     IF_values = [0, 2, 4, 8, 16]
 
@@ -220,20 +220,20 @@ def run_experiment():
     for IF in IF_values:
         print(f">>> Testing IF = {IF}")
 
-        # 计算 L_max，受 L_MAX_LIMIT 约束
+        # Compute L_max subject to L_MAX_LIMIT
         L_max = min(int((IF + 1) * L_MEAN), L_MAX_LIMIT)
 
-        # 生成随机分布的序列长度
+        # Generate randomly distributed sequence lengths
         seq_lens = generate_random_seq_lens(BATCH_SIZE, L_MEAN, L_max, seed=IF*42)
 
-        # 计算统计信息
+        # Compute statistics
         actual_mean = seq_lens.sum().item() / BATCH_SIZE
         total_tokens = seq_lens.sum().item()
         actual_max = seq_lens.max().item()
         actual_min = seq_lens.min().item()
         std_dev = seq_lens.float().std().item()
 
-        # 运行测试
+        # Run test
         latency = run_decode_kernel(BATCH_SIZE, seq_lens)
 
         results.append({
@@ -258,37 +258,37 @@ def plot_lab4_new(df):
     set_academic_style()
     fig, ax = plt.subplots(figsize=(8, 6))
 
-    # --- 颜色配置（参照 plot_531.py） ---
-    C_FILL = '#69a8d8'   # 蓝色填充
-    C_HATCH = 'white'    # 白色纹理/边框
+    # --- Color configuration (following plot_531.py) ---
+    C_FILL = '#69a8d8'  # blue fill
+    C_HATCH = 'white'  # white hatch/border
 
-    # --- 绘制柱状图 ---
+    # --- Draw bar chart ---
     x = np.arange(len(df["IF"]))
     bars = ax.bar(x, df["Latency"], width=0.5,
-                  color=C_FILL,          # 颜色实心填充
-                  edgecolor=C_HATCH,     # 白色边框
+                  color=C_FILL,     # solid color fill
+                  edgecolor=C_HATCH,   # white border
                   linewidth=1.5)
 
-    # --- 设置左斜线纹理 ---
+    # --- Set left-slanted hatch ---
     for bar in bars:
         bar.set_hatch('///')
 
-    # --- 在柱子上方标注耗时数字 ---
+    # --- Annotate latency numbers above bars ---
     for bar, latency in zip(bars, df["Latency"]):
         height = bar.get_height()
         ax.text(bar.get_x() + bar.get_width()/2., height,
                 f'{latency:.2f}',
                 ha='center', va='bottom', fontsize=20, fontfamily=FONT_TIMES)
 
-    # --- 坐标轴标签 ---
-    ax.set_xlabel("不平衡因子", fontfamily=FONT_SIMSUN, fontsize=20)
-    ax.set_ylabel("注意力操作耗时(ms)", fontfamily=FONT_SIMSUN, fontsize=20)
+    # --- Axis labels ---
+    ax.set_xlabel("Imbalance factor", fontfamily=FONT_SIMSUN, fontsize=20)
+    ax.set_ylabel("Attention operation time (ms)", fontfamily=FONT_SIMSUN, fontsize=20)
 
-    # --- X轴刻度 ---
+    # --- X-axis ticks ---
     ax.set_xticks(x)
     ax.set_xticklabels([f"IF={i}" for i in df["IF"]], fontsize=18)
 
-    # --- Y轴格式 ---
+    # --- Y-axis formatting ---
     ax.set_ylim(0, 1.2)
     ax.yaxis.set_major_formatter(ticker.FormatStrFormatter('%.2f'))
     ax.grid(axis='y', linestyle='--', alpha=0.5)
@@ -301,7 +301,7 @@ def plot_lab4_new(df):
     print("Plot saved as lab4_new_qwen3_A800_new.png and lab4_new_qwen3_A800_new.svg")
 
 if __name__ == "__main__":
-    # # 检查是否有现有数据文件
+    # # Check whether an existing data file is present
     # csv_file = "lab4_new_qwen3_A800.csv"
     # if os.path.exists(csv_file):
     #     print(f"Loading existing data from {csv_file}...")

@@ -812,7 +812,7 @@ class BailingMoEForCausalLM(nn.Module):
             prefix=add_prefix("model", ""),
         )
 
-        # tie_word_embeddings为true，复用tie_word_embeddings，反之是独立的
+        # When tie_word_embeddings is true, reuse tie_word_embeddings; otherwise use an independent embedding
         if config.tie_word_embeddings:
             self.lm_head = self.model.word_embeddings
         else:

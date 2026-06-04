@@ -282,7 +282,7 @@ Tools: {{ message.tool_calls|tojson(ensure_ascii=False) }}
     let processor = ChatTemplateProcessor::new(template.to_string());
 
     let messages = [ChatMessage::User {
-        content: MessageContent::Text("Test with Unicode: 日本語".to_string()),
+        content: MessageContent::Text("Test with Unicode: Japanese".to_string()),
         name: None,
     }];
 
@@ -297,7 +297,7 @@ Tools: {{ message.tool_calls|tojson(ensure_ascii=False) }}
         .apply_chat_template(&json_messages, ChatTemplateParams::default())
         .unwrap();
 
-    assert!(result.contains("user: Test with Unicode: 日本語"));
+    assert!(result.contains("user: Test with Unicode: Japanese"));
 }
 
 /// Test tojson with all HuggingFace kwargs

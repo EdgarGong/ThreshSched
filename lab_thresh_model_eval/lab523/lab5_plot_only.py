@@ -1,5 +1,5 @@
 """
-独立绘图脚本：读取已有数据生成4张独立的图
+Standalone plotting script: read existing data and generate four separate plots
 """
 import numpy as np
 import pandas as pd
@@ -33,13 +33,13 @@ def set_academic_style():
     })
 
 def compute_mape(df):
-    """分段计算 MAPE"""
+    """Compute MAPE by segment"""
     def mape(actual, pred):
         return np.mean(np.abs((actual - pred) / actual)) * 100
 
     results = []
 
-    # 整体
+    # Overall
     mape_naive_all = mape(df['Latency'].values, df['T_pred_naive'].values)
     mape_seg_all = mape(df['Latency'].values, df['T_pred_seg'].values)
 
@@ -50,7 +50,7 @@ def compute_mape(df):
         'Improvement': (mape_naive_all - mape_seg_all) / mape_naive_all * 100
     })
 
-    # 阈值前
+    # Before threshold
     df_low = df[df['Region'] == 'low']
     if len(df_low) > 0:
         mape_naive_low = mape(df_low['Latency'].values, df_low['T_pred_naive'].values)
@@ -62,7 +62,7 @@ def compute_mape(df):
             'Improvement': (mape_naive_low - mape_seg_low) / mape_naive_low * 100
         })
 
-    # 阈值后
+    # After threshold
     df_high = df[df['Region'] == 'high']
     if len(df_high) > 0:
         mape_naive_high = mape(df_high['Latency'].values, df_high['T_pred_naive'].values)
@@ -85,13 +85,13 @@ def compute_mape(df):
     return mape_df
 
 def plot_results(df_phase2):
-    """生成4个独立的图"""
+    """Generate four separate plots"""
     set_academic_style()
 
     df_low = df_phase2[df_phase2['Region'] == 'low']
     df_high = df_phase2[df_phase2['Region'] == 'high']
 
-    # 采样，减少点的数量
+    # Sample to reduce the number of points
     df_low_sample = df_low.sample(n=60, random_state=42) if len(df_low) > 60 else df_low
     df_high_sample = df_high.sample(n=60, random_state=42) if len(df_high) > 60 else df_high
 
@@ -103,20 +103,20 @@ def plot_results(df_phase2):
                        df_high['T_pred_naive'].max(),
                        df_high['T_pred_seg'].max()) * 1.1
 
-    # 计算MAPE值
+    # Compute MAPEValue
     mape_df = compute_mape(df_phase2)
     mape_low_baseline = mape_df[mape_df['Region'] == 'B ≤ τ (Low)']['MAPE_Naive'].values[0]
     mape_low_seg = mape_df[mape_df['Region'] == 'B ≤ τ (Low)']['MAPE_Segmented'].values[0]
     mape_high_baseline = mape_df[mape_df['Region'] == 'B > τ (High)']['MAPE_Naive'].values[0]
     mape_high_seg = mape_df[mape_df['Region'] == 'B > τ (High)']['MAPE_Segmented'].values[0]
 
-    # ==================== 图1: 低并发区 - 线性模型 ====================
+    # ==================== Figure 1: low-concurrency region - linear model ====================
     fig, ax = plt.subplots(figsize=(5, 5))
     ax.scatter(df_low_sample['Latency'], df_low_sample['T_pred_naive'],
                c='#289c8e', s=60, alpha=0.7, edgecolors='black', linewidth=0.5)
     ax.plot([0, max_val_low], [0, max_val_low], 'k--', linewidth=1.5)
-    ax.set_xlabel('实测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
-    ax.set_ylabel('预测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_xlabel('Measured latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_ylabel('Predicted latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
     ax.set_xlim(0, max_val_low)
     ax.set_ylim(0, max_val_low)
     ax.set_aspect('equal')
@@ -125,16 +125,16 @@ def plot_results(df_phase2):
     plt.tight_layout()
     plt.savefig('lab5_low_baseline_A800_new.png', dpi=600, bbox_inches='tight')
     plt.savefig('lab5_low_baseline_A800_new.svg', bbox_inches='tight')
-    print("图1 saved: lab5_low_baseline_A800_new.png/svg")
+    print("Figure 1 saved: lab5_low_baseline_A800_new.png/svg")
     plt.close()
 
-    # ==================== 图2: 低并发区 - 分段模型 ====================
+    # ==================== Figure 2: low-concurrency region - segmented model ====================
     fig, ax = plt.subplots(figsize=(5, 5))
     ax.scatter(df_low_sample['Latency'], df_low_sample['T_pred_seg'],
                c='#289c8e', s=60, alpha=0.7, edgecolors='black', linewidth=0.5)
     ax.plot([0, max_val_low], [0, max_val_low], 'k--', linewidth=1.5)
-    ax.set_xlabel('实测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
-    ax.set_ylabel('预测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_xlabel('Measured latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_ylabel('Predicted latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
     ax.set_xlim(0, max_val_low)
     ax.set_ylim(0, max_val_low)
     ax.set_aspect('equal')
@@ -143,16 +143,16 @@ def plot_results(df_phase2):
     plt.tight_layout()
     plt.savefig('lab5_low_segmented_A800_new.png', dpi=600, bbox_inches='tight')
     plt.savefig('lab5_low_segmented_A800_new.svg', bbox_inches='tight')
-    print("图2 saved: lab5_low_segmented_A800_new.png/svg")
+    print("Figure 2 saved: lab5_low_segmented_A800_new.png/svg")
     plt.close()
 
-    # ==================== 图3: 高并发区 - 线性模型 ====================
+    # ==================== Figure 3: high-concurrency region - linear model ====================
     fig, ax = plt.subplots(figsize=(5, 5))
     ax.scatter(df_high_sample['Latency'], df_high_sample['T_pred_naive'],
                c='#ea8279', s=60, alpha=0.7, edgecolors='black', linewidth=0.5)
     ax.plot([0, max_val_high], [0, max_val_high], 'k--', linewidth=1.5)
-    ax.set_xlabel('实测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
-    ax.set_ylabel('预测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_xlabel('Measured latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_ylabel('Predicted latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
     ax.set_xlim(0, max_val_high)
     ax.set_ylim(0, max_val_high)
     ax.set_aspect('equal')
@@ -161,16 +161,16 @@ def plot_results(df_phase2):
     plt.tight_layout()
     plt.savefig('lab5_high_baseline_A800_new.png', dpi=600, bbox_inches='tight')
     plt.savefig('lab5_high_baseline_A800_new.svg', bbox_inches='tight')
-    print("图3 saved: lab5_high_baseline_A800_new.png/svg")
+    print("Figure 3 saved: lab5_high_baseline_A800_new.png/svg")
     plt.close()
 
-    # ==================== 图4: 高并发区 - 分段模型 ====================
+    # ==================== Figure 4: high-concurrency region - segmented model ====================
     fig, ax = plt.subplots(figsize=(5, 5))
     ax.scatter(df_high_sample['Latency'], df_high_sample['T_pred_seg'],
                c='#ea8279', s=60, alpha=0.7, edgecolors='black', linewidth=0.5)
     ax.plot([0, max_val_high], [0, max_val_high], 'k--', linewidth=1.5)
-    ax.set_xlabel('实测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
-    ax.set_ylabel('预测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_xlabel('Measured latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_ylabel('Predicted latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
     ax.set_xlim(0, max_val_high)
     ax.set_ylim(0, max_val_high)
     ax.set_aspect('equal')
@@ -179,15 +179,15 @@ def plot_results(df_phase2):
     plt.tight_layout()
     plt.savefig('lab5_high_segmented_A800_new.png', dpi=600, bbox_inches='tight')
     plt.savefig('lab5_high_segmented_A800_new.svg', bbox_inches='tight')
-    print("图4 saved: lab5_high_segmented_A800_new.png/svg")
+    print("Figure 4 saved: lab5_high_segmented_A800_new.png/svg")
     plt.close()
 
 if __name__ == "__main__":
-    # 读取已有的验证数据
+    # Read existing validation data
     df_phase2 = pd.read_csv("lab5_phase2_data.csv")
     print(f"Loaded {len(df_phase2)} samples from lab5_phase2_data.csv")
 
-    # 绘图
+    # Plotting
     plot_results(df_phase2)
 
     print("\n" + "="*60)

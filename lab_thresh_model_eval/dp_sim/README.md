@@ -1,35 +1,35 @@
-# dp_sim — Graham-bound 代价模型标定工具集
+# dp_sim — Graham-bound cost-model calibration toolkit
 
-本目录包含用于标定和验证 **ThreshDPLB / Graham_LB** 负载分数公式的全套脚本。
+This directory contains the complete script set for calibrating and validating the ThreshDPLB / Graham_LB load-score formulas.
 
-核心公式（graham_linear）：
+Core formula (graham_linear):
 
 ```
 T = α₁·L_sum + α₂·L_max + α₃·BS + c₀
 ```
 
-其中 T 是一次 decode attention 的延迟（毫秒），L_sum 是 batch 总 token 数，L_max 是最长序列长度，BS 是 batch size。
+where T is one decode-attention latency in milliseconds, L_sum is total batch tokens, L_max is the longest sequence length, and BS is batch size.
 
 ---
 
-## 推荐工作流（用真实序列分布标定）
+## Recommended workflow (calibrate with real sequence distributions)
 
-### 前提：获取 `attention_seq_lens.log`
+### Prerequisite: obtain `attention_seq_lens.log`
 
-需要一份真实推理实验产生的序列长度快照日志。
-启动 server 时加上 `--attention-seq-lens-log-interval 1` 即可开启记录：
+You need sequence-length snapshot logs from a real inference experiment.
+Add this when starting the server `--attention-seq-lens-log-interval 1` to enable logging:
 
 ```bash
 zsh myscripts/fake_decode.sh shareGPT/graham_lb graham_lb \
     --attention-seq-lens-log-interval 1
 ```
 
-完整的三步实验流程（启动 server → 发请求 → 可选 trace）见
-[`myscripts/README.md`](../../myscripts/README.md)。
+The complete three-step experiment flow (start server -> send requests -> optional trace) is documented in
+[`myscripts/README.md`](../../myscripts/README.md).
 
-日志默认写到 `tmp/<YYYYMMDD>/<路径>/attention_seq_lens.log`。
+The log is written by default to `tmp/<YYYYMMDD>/<path>/attention_seq_lens.log`.
 
-### 第一步：在 GPU 上测量真实批次延迟
+### Step 1:Measure real-batch latency on GPU
 
 ```bash
 cd lab_thresh_model_eval/dp_sim
@@ -39,25 +39,25 @@ python3 measure_real_seqlens.py \
     --out-csv real_seqlens_measured/measured_data.csv
 ```
 
-**做了什么**：解析日志里每条 batch 快照的 `seq_lens`，在 GPU 上逐条跑
-`BatchDecodeWithPagedKVCacheWrapper` kernel，把实测延迟 T 和特征
-(BS, L_sum, L_max, actual_IF, ...) 一起写入 CSV。
+**What it does**: Parse `seq_lens` from each batch snapshot in the log and run the following GPU kernel for each snapshot:
+`BatchDecodeWithPagedKVCacheWrapper` kernel, write measured latency T and features
+(BS, L_sum, L_max, actual_IF,...) to CSV together.
 
-**常用选项**：
+**Common options**:
 
-| 选项             | 默认值 | 说明                                                       |
+| Options       | default | Description                            |
 | ---------------- | ------ | ---------------------------------------------------------- |
-| `--max-bs 200` | 200    | 过滤 BS 超过此值的快照（大 BS 是请求积压突发，不代表稳态） |
-| `--dp 0`       | 全部   | 只保留指定 DP rank 的快照                                  |
-| `--warmup 5`   | 5      | 每条测量前的预热次数                                       |
-| `--repeats 11` | 11     | 取中位数的采样次数                                         |
-| `--dedup`      | 关     | 跳过完全相同 (BS, L_sum, L_max) 的重复快照                 |
+| `--max-bs 200` | 200  | Filter snapshots whose BS exceeds this value (large BS indicates burst backlog, not steady state) |
+| `--dp 0`    | all  | Keep only snapshots from the specified DP rank                 |
+| `--warmup 5`  | 5   | Number of warmup runs before each measurement                    |
+| `--repeats 11` | 11   | Number of samples used for the median                     |
+| `--dedup`   | off   | Skip duplicate snapshots with identical (BS, L_sum, L_max)         |
 
-**耗时**：约 10–15 分钟（232 条快照，每条约 3–4 秒）。
+**Runtime**: about 10-15 minutes (232 snapshots, about 3-4 seconds each).
 
 ---
 
-### 第二步：拟合系数 + 验证
+### Step 2:Fit coefficients + validation
 
 ```bash
 python3 graham_calibrate.py \
@@ -65,50 +65,50 @@ python3 graham_calibrate.py \
     --out-dir graham_calibrate_results_reallog
 ```
 
-**做了什么**：
+**What it does**:
 
-1. 加载 `measured_data.csv`，随机 80/20 划分 train/test
-2. 在 train 上用 OLS 拟合 graham_linear 和 graham_plus 两个模型
-3. 报告 in-sample MAPE 和 holdout MAPE（用固定系数预测 test 集）
-4. 将系数保存至 `graham_calibrate_results_reallog/graham_params.csv`，并打印可直接粘贴到调度器的常量
+1. Load `measured_data.csv`, random 80/20 split train/test
+2. Fit the graham_linear and graham_plus models with OLS on the train set
+3. Report in-sample MAPE and holdout MAPE using fixed coefficients to predict the test set
+4. Save coefficients to `graham_calibrate_results_reallog/graham_params.csv` and print constants that can be pasted directly into the scheduler
 
-**常用选项**：
+**Common options**:
 
-| 选项                                 | 说明                                        |
+| Options                 | Description                    |
 | ------------------------------------ | ------------------------------------------- |
-| `--test-split 0.2`                 | 内部划分的测试集比例（默认 0.2）            |
-| `--min-bs 52`                      | 过滤真实 log 中 BS 小于该值的低负载样本，<=0 表示不过滤 |
-| `--seed 42`                        | 随机划分的随机种子                          |
-| `--holdout-csv /path/to/other.csv` | 额外的外部 holdout 集（不参与训练，仅评估） |
+| `--test-split 0.2`         | Internal test-set split ratio (default 0.2)      |
+| `--min-bs 52`           | Filter low-load samples whose BS in the real log is below this value; <=0 means no filtering |
+| `--seed 42`            | Random seed for the random split             |
+| `--holdout-csv /path/to/other.csv` | Additional external holdout set (evaluation only, not used for training) |
 
-**典型输出**：
+**Typical output**:
 
 ```
 graham_linear    in-sample 9.1%   holdout 9.9%   Δ +0.8%
 graham_plus      in-sample 6.7%   holdout 8.5%   Δ +1.8%
 ```
 
-Δ 越小说明泛化越好（基本无过拟合）。
+Δ smaller means better generalization (basically no overfitting).
 
 ---
 
-### 第三步：更新到调度器代码
+### Step 3:Update scheduler code
 
-把输出的参数粘贴到：
+Paste the output parameters into:
 
 ```
 python/sglang/srt/managers/data_parallel_controller.py
 ```
 
-找到 `self.graham_alpha1` 等四行更新即可。
+Find `self.graham_alpha1` and update those four lines.
 
 ---
 
-## 其他脚本说明
+## Other script descriptions
 
-### `validate_graham_holdout.py` — 跨分布泛化诊断
+### `validate_graham_holdout.py` — cross-distribution generalization diagnostics
 
-**用途**：用合成 calibrate 数据做 train，真实 log 数据做 test，诊断"合成标定系数在真实分布上是否失效"。
+**Purpose**: Use synthetic calibration data as train and real log data as test to diagnose whether synthetic calibration coefficients fail on real distributions.
 
 ```bash
 python3 validate_graham_holdout.py \
@@ -117,39 +117,39 @@ python3 validate_graham_holdout.py \
     --out-dir validate_holdout_results
 ```
 
-同时对多个候选模型（graham_linear、paper 公式、wave_cost 等）报告 in-sample 和 holdout MAPE，并输出残差与各特征的相关性表，方便诊断哪个模型泛化最好。
+For multiple candidate models (graham_linear, paper formula, wave_cost, etc.), report in-sample and holdout MAPE and output a residual-feature correlation table to diagnose which model generalizes best.
 
 ---
 
-### `calibrate_model.py` — 早期两阶段合成标定（已被 measure_real_seqlens 取代）
+### `calibrate_model.py` — early two-stage synthetic calibration (replaced by measure_real_seqlens)
 
-**用途**：用人造"1长n短"序列在 GPU 上扫描 (BS, L_sum, IF) 网格，标定论文中的 `α(BS)` 和 `β`。
+**Purpose**: Use artificial one-long-n-short sequences to sweep a (BS, L_sum, IF) grid on GPU and calibrate the paper parameters `alpha(BS)` and `beta`.
 
 ```bash
-python3 calibrate_model.py          # 全流程
-python3 calibrate_model.py --exp 1  # 只跑 Phase 1（扫 BS × L_sum，IF=0）
-python3 calibrate_model.py --exp 2  # 只跑 Phase 2（扫 BS × IF，固定 L_sum）
+python3 calibrate_model.py     # full flow
+python3 calibrate_model.py --exp 1 # run only Phase 1(sweep BS × L_sum, IF=0)
+python3 calibrate_model.py --exp 2 # run only Phase 2(sweep BS × IF, fix L_sum)
 ```
 
-**局限**：训练数据是人造的"1长n短"分布，对真实多峰分布泛化差（holdout gap 约 7%）。推荐改用 `measure_real_seqlens.py`。
+**Limitation**: Training data is an artificial one-long-n-short distribution and generalizes poorly to real multimodal distributions (holdout gap about 7%). Prefer `measure_real_seqlens.py`.
 
 ---
 
-### `validate_cost_model.py` — 论文公式结构验证
+### `validate_cost_model.py` — paper formula structure validation
 
-**用途**：验证原论文公式 `T = α_post × L_sum × (1 + β × IF)` 的结构是否成立，并拟合 β。
+**Purpose**:Validate whether the original paper formula `T = α_post × L_sum × (1 + β × IF)` structure holds, and fit beta.
 
 ```bash
 python3 validate_cost_model.py
 ```
 
-三个子实验：固定 IF 扫 L_sum（验证线性）、固定 L_sum 扫 IF（拟合 β）、随机采样（算 MAPE）。
+Three sub-experiments:fix IF sweep L_sum(validate linearity), fix L_sum sweep IF(Fit β), random sampling(compute MAPE).
 
 ---
 
-### `fit_physical_model.py` — 物理三参数模型拟合
+### `fit_physical_model.py` — physical three-parameter model fitting
 
-**用途**：用 calibrate 数据拟合 `T = α₁·L_sum + α₂·waves(BS)·L_max + c₀`，其中 `waves(BS) = ⌈BS × N_kvhead / N_SM⌉`。
+**Purpose**:Fit calibration data with `T = α₁·L_sum + α₂·waves(BS)·L_max + c₀`, where `waves(BS) = ⌈BS × N_kvhead / N_SM⌉`.
 
 ```bash
 python3 fit_physical_model.py
@@ -158,49 +158,49 @@ python3 fit_physical_model.py --data-dir calibrate_results --out-dir fit_results
 
 ---
 
-### `sim_flashinfer_waves.py` — CTA wave 代价模型仿真比较
+### `sim_flashinfer_waves.py` — CTA wave cost-model simulation comparison
 
-**用途**：对多种负载特征（paper 公式、wave_cost、graham_occ、graham_linear 等）做仿真对比，分析哪种特征对不同序列分布（one_long / random / real log）的 MAPE 最低。
+**Purpose**: Compare multiple load features (paper formula, wave_cost, graham_occ, graham_linear, etc.) in simulation and analyze which feature has the lowest MAPE for different sequence distributions (one_long / random / real log).
 
 ```bash
-# 用合成分布对比
+# Compare with synthetic distributions
 python3 sim_flashinfer_waves.py --source calibrate --cta-order request_outer
 
-# 用真实 log 分布对比（注意：此时 MAPE 是 in-sample，不代表泛化）
+# Compare with real log distributions(Note:MAPE is in-sample here and does not indicate generalization)
 python3 sim_flashinfer_waves.py --source seq-lens-log
 ```
 
-> **注意**：该脚本报告的 MAPE 是 in-sample（同一份数据既拟合又评估），对多特征模型没有诊断意义。用 `validate_graham_holdout.py` 做正确的 holdout 评估。
+> **Note**: The MAPE reported by this script is in-sample (the same data is used for both fitting and evaluation), which is not diagnostic for multi-feature models. Use `validate_graham_holdout.py` for proper holdout evaluation.
 
 ---
 
-### `dp_sim.py` — 多策略 DP 调度仿真
+### `dp_sim.py` — multi-strategy DP scheduling simulation
 
-**用途**：模拟 N 个 DP rank 各自运行 attention kernel，比较不同调度策略（total_tokens、thresh_dplb、graham_lb）的 step 耗时和负载均衡效果。
+**Purpose**: Simulate N DP ranks each running an attention kernel, and compare scheduling strategies (total_tokens, thresh_dplb, graham_lb) for step runtime and load-balance effect.
 
 ```bash
-python3 dp_sim.py                         # 全策略，2000 steps
-python3 dp_sim.py --strategy graham_lb    # 只跑 graham_lb
-python3 dp_sim.py --steps 500 --no-gpu    # 用解析模型快速跑，不需要 GPU
+python3 dp_sim.py             # all strategies, 2000 steps
+python3 dp_sim.py --strategy graham_lb  # run only graham_lb
+python3 dp_sim.py --steps 500 --no-gpu  # run quickly with the parsed model, no GPU required
 ```
 
 ---
 
-### `single_step_probe.py` — 单步延迟探针
+### `single_step_probe.py` — single-step latency probe
 
-**用途**：给定各 DP rank 的 batch 组成（人工指定 seq_lens），运行一步 decode，打印实测延迟和各模型的预测值，用于调试和直觉验证。
+**Purpose**: Given the batch composition of each DP rank (manually specified seq_lens), run one decode step and print measured latency plus each model prediction for debugging and intuition validation.
 
 ```bash
-python3 single_step_probe.py                      # 全部预设场景
-python3 single_step_probe.py --scenario snowball  # 指定场景
-python3 single_step_probe.py --list               # 列出可用场景
+python3 single_step_probe.py           # all preset scenarios
+python3 single_step_probe.py --scenario snowball # specified scenario
+python3 single_step_probe.py --list        # list available scenarios
 ```
 
 ---
 
-### `validate_real_log.py` — 从 server.log 验证论文公式
+### `validate_real_log.py` — validate paper formula from server.log
 
-**用途**：从 SGLang 的 `server.log` 里解析 Decode batch 快照（含 `#token`、`max_seq_len` 等），与论文公式预测对比，计算 MAPE。
+**Purpose**: Parse Decode batch snapshots from SGLang `server.log` (including `#token`, `max_seq_len`, etc.), compare with paper-formula predictions, and compute MAPE.
 
 ```bash
 python3 validate_real_log.py --log /path/to/server.log
@@ -209,9 +209,9 @@ python3 validate_real_log.py --log /path/to/server.log --min-bs 52 --max-samples
 
 ---
 
-### `analyze_seqlen_latency.py` — 序列长度与延迟相关性分析
+### `analyze_seqlen_latency.py` — sequence-length and latency correlation analysis
 
-**用途**：从 `seq_lens.log` 和 trace profile 中分析 max_seq_len / IF / total_tokens 哪个对 per-rank attention 延迟预测力更强。
+**Purpose**:Analyze from seq_lens.log and trace profiles max_seq_len / IF / total_tokens which predicts per-rank attention latency better.
 
 ```bash
 python3 analyze_seqlen_latency.py \
@@ -222,11 +222,11 @@ python3 analyze_seqlen_latency.py \
 
 ---
 
-## GPU 配置（Qwen3-30B-A3B on A800）
+## GPU configuration(Qwen3-30B-A3B on A800)
 
-脚本里硬编码的 GPU 参数：
+GPU parameters hard-coded in scripts:
 
-| 参数                | 值       |
+| parameter        | Value    |
 | ------------------- | -------- |
 | `NUM_KV_HEADS`    | 4        |
 | `NUM_QO_HEADS`    | 32       |
@@ -235,4 +235,4 @@ python3 analyze_seqlen_latency.py \
 | `N_SM`            | 108      |
 | `DTYPE`           | bfloat16 |
 
-换模型或换 GPU 时需要同步修改这些常量。
+Update these constants when changing the model or GPU.

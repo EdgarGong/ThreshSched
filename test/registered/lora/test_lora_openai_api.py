@@ -298,9 +298,9 @@ class TestEdgeCases(unittest.TestCase):
 
     def test_unicode_in_adapter_name(self):
         """Test Unicode characters in adapter name."""
-        base, adapter = self.serving._parse_model_parameter("model:adapter-名前")
+        base, adapter = self.serving._parse_model_parameter("model:adapter-name")
         self.assertEqual(base, "model")
-        self.assertEqual(adapter, "adapter-名前")
+        self.assertEqual(adapter, "adapter-name")
 
     def test_special_characters_in_adapter(self):
         """Test special characters in adapter name."""

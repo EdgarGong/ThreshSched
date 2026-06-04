@@ -37,7 +37,7 @@ def get_few_shot_examples(lines):
 
 
 def get_answer_value(response):
-    pattern = r"(Answer:|answer:|答案是|答案是:|正确答案是:|答案:|Assistant:)\s*([A-D])(?![\w])"
+    pattern = r"(Answer:|answer:|The answer is|The answer is:|The correct answer is:|Answer:|Assistant:)\s*([A-D])(?![\w])"
     match = re.search(pattern, response)
 
     if match:

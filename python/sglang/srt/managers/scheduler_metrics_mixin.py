@@ -649,23 +649,23 @@ class SchedulerMetricsMixin:
         long_req_count = len(long_reqs)
         long_seq_sum = sum(req.seqlen for req in long_reqs)
 
-        # 计算最长请求长度
+        # Compute longest request length
         max_seq_len = 0
         if running_reqs:
             max_seq_len = max(req.seqlen for req in running_reqs)
 
-        # 计算 padded_bs
+        # Compute padded_bs
         padded_bs = -1
         if self.running_batch and self.running_batch.global_num_tokens:
-            # 获取 max global batch size
+            # Get max global batch size
             max_global_bs = max(self.running_batch.global_num_tokens)
-            # 根据 cuda_graph_bs 配置计算 padded 值
+            # Compute padded value from cuda_graph_bs configuration
             if self.server_args.cuda_graph_bs:
                 idx = bisect.bisect_left(self.server_args.cuda_graph_bs, max_global_bs)
                 if idx < len(self.server_args.cuda_graph_bs):
                     padded_bs = self.server_args.cuda_graph_bs[idx]
                 else:
-                    padded_bs = max_global_bs  # 超出范围，不做 padding
+                    padded_bs = max_global_bs # Out of range; do not pad
 
         return GetLoadReqOutput(
             dp_rank=self.dp_rank,

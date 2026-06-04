@@ -45,7 +45,7 @@ func main() {
 			},
 			{
 				Role:    "user",
-				Content: "写一首春天的诗歌",
+				Content: "Write a poem about spring",
 			},
 		},
 		Stream:              true,

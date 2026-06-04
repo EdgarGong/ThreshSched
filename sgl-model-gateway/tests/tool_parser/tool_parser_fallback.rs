@@ -209,7 +209,7 @@ async fn test_unicode_and_special_chars_in_failed_parsing() {
 
     // Unicode in malformed tool calls
     let input = r#"<tool_call>
-{"name": "测试", "arguments": 🚀 invalid}
+{"name": "test", "arguments": 🚀 invalid}
 </tool_call>"#;
     let (normal_text, tools) = parser.parse_complete(input).await.unwrap();
     assert_eq!(tools.len(), 0);

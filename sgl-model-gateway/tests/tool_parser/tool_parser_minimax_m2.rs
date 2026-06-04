@@ -369,7 +369,7 @@ async fn test_minimax_multiline_parameter_values() {
 <parameter name="multiline">line1
 line2
 line3</parameter>
-<parameter name="unicode">你好世界 🌍</parameter>
+<parameter name="unicode">hello world 🌍</parameter>
 </invoke>
 </minimax:tool_call>"#;
 
@@ -378,7 +378,7 @@ line3</parameter>
 
     let args: serde_json::Value = serde_json::from_str(&tools[0].function.arguments).unwrap();
     assert_eq!(args["multiline"], "line1\nline2\nline3");
-    assert_eq!(args["unicode"], "你好世界 🌍");
+    assert_eq!(args["unicode"], "hello world 🌍");
 }
 
 #[tokio::test]

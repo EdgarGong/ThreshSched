@@ -9,13 +9,13 @@ import seaborn as sns
 import matplotlib.font_manager as fm
 # fm.fontManager.addfont()   # Font loading code here, if needed
 # fm.fontManager.addfont()
-# 字体常量
-FONT_SIMSUN = 'SimSun'      # 宋体（用于中文）
-FONT_TIMES = 'Times New Roman'  # Times（用于英文/数学）
+# Font constants
+FONT_SIMSUN = 'SimSun'   # SimSun (for CJK text)
+FONT_TIMES = 'Times New Roman' # Times (for English/math)
 
 
 
-# --- 全局配置 ---
+# --- Global configuration ---
 PAGE_BLOCK_SIZE = 16
 NUM_KV_HEADS = 8
 NUM_QO_HEADS = 40
@@ -48,7 +48,7 @@ def run_decode_kernel(batch_size, seq_lens_tensor):
     num_blocks = kv_indptr[-1].item()
 
     q = torch.rand(batch_size, NUM_QO_HEADS, HEAD_DIM, dtype=DTYPE, device="cuda:0")
-    # kv_data 大小随 num_blocks 变化
+    # kv_data size changes with num_blocks
     kv_data = torch.randn(
         num_blocks, 2, PAGE_BLOCK_SIZE, NUM_KV_HEADS, HEAD_DIM, device="cuda:0"
     ).to(DTYPE)
@@ -68,9 +68,9 @@ def run_decode_kernel(batch_size, seq_lens_tensor):
     return np.median(measurements)
 
 def run_experiment_lab3():
-    # --- 实验配置 ---
-    TOKEN_SCALES = [100000, 150000, 200000]  # 三组不同的总 Token
-    LONG_REQ_RATIO = 0.35            # Skewed 头部占比
+    # --- experiment configuration ---
+    TOKEN_SCALES = [100000, 150000, 200000] # Three different total-token groups
+    LONG_REQ_RATIO = 0.35      # Skewed head ratio
     batch_sizes = list(range(12, 49, 2))
 
     results = []
@@ -81,7 +81,7 @@ def run_experiment_lab3():
         for bs in batch_sizes:
             print(f"Testing Batch Size = {bs}...", end='\r')
 
-            # --- Skewed 分布构造 (One req takes 35%) ---
+            # --- Skewed distribution construction (One req takes 35%) ---
             long_len = int(total_tokens * LONG_REQ_RATIO)
             remaining = total_tokens - long_len
             num_short = bs - 1
@@ -93,7 +93,7 @@ def run_experiment_lab3():
                 seq_lens[1:] = base_short
                 seq_lens[1:1+(remaining % num_short)] += 1
 
-            # 运行测试
+            # Run test
             latency = run_decode_kernel(bs, seq_lens)
 
             results.append({
@@ -111,42 +111,42 @@ def plot_lab3(df):
     set_academic_style()
     fig, ax = plt.subplots(figsize=(8, 6))
 
-    # --- 定义颜色常量 (参照 drawfig.py) ---
+    # --- Define color constants (following drawfig.py) ---
     C_BLUE = '#69a8d8'    # Light Blue - 100k
     C_SALMON = '#ea8279'  # Salmon - 150k
     C_TEAL = '#289c8e'    # Teal - 200k
 
-    # --- 提取数据 ---
+    # --- Extract data ---
     d100 = df[df["Total Tokens"] == 100000]
     d150 = df[df["Total Tokens"] == 150000]
     d200 = df[df["Total Tokens"] == 200000]
 
-    # --- 绘图：三组数据，全部实线实心 ---
+    # --- Plot three data groups with solid lines and filled markers ---
     ax.plot(d100["Batch Size"], d100["Latency"],
             color=C_BLUE, marker='o', linestyle='-',
             linewidth=2.0, markersize=10, alpha=0.9,
-            label='总序列长=100k')
+            label='Total sequence length=100k')
 
     ax.plot(d150["Batch Size"], d150["Latency"],
             color=C_SALMON, marker='s', linestyle='-',
             linewidth=2.0, markersize=10, alpha=0.9,
-            label='总序列长=150k')
+            label='Total sequence length=150k')
 
     ax.plot(d200["Batch Size"], d200["Latency"],
             color=C_TEAL, marker='^', linestyle='-',
             linewidth=2.0, markersize=10, alpha=0.9,
-            label='总序列长=200k')
+            label='Total sequence length=200k')
 
-    # --- 坐标轴与细节 ---
-    ax.set_xlabel("并发数", fontfamily=FONT_SIMSUN, fontsize=20)
-    ax.set_ylabel("注意力操作耗时(ms)", fontfamily=FONT_SIMSUN, fontsize=20)
+    # --- Axes and details ---
+    ax.set_xlabel("Concurrency", fontfamily=FONT_SIMSUN, fontsize=20)
+    ax.set_ylabel("Attention operation time (ms)", fontfamily=FONT_SIMSUN, fontsize=20)
 
-    # X轴刻度：每4个显示一个
+    # X-axis ticks:show every fourth tick
     ax.set_xticks(list(range(12, 49, 4)))
     ax.set_ylim(0, 1.6)
     ax.yaxis.set_major_formatter(ticker.FormatStrFormatter('%.2f'))
 
-    # 图例布局
+    # Legendlayout
     ax.legend(loc='upper left', frameon=True, fancybox=False, edgecolor='black',
               fontsize=20, prop={'family': FONT_SIMSUN}, markerscale=1.5)
 

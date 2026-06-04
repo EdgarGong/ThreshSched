@@ -14,7 +14,7 @@ import matplotlib.font_manager as fm
 FONT_SIMSUN = 'SimSun'
 FONT_TIMES = 'Times New Roman'
 
-# --- 全局配置 ---
+# --- Global configuration ---
 PAGE_BLOCK_SIZE = 16
 NUM_KV_HEADS = 4
 NUM_QO_HEADS = 32
@@ -68,14 +68,14 @@ def run_decode_kernel(batch_size, seq_lens_tensor):
 
 def generate_seq_lens_from_IF(batch_size, total_tokens, IF):
     """
-    给定 batch_size, total_tokens, IF 构造序列长度
+    Construct sequence lengths from batch_size, total_tokens, and IF
     IF = (L_max / L_mean) - 1
 
-    策略：1个长请求，其余为短请求
-    这样可以在较大的IF范围内保持合理的序列长度
+    Strategy: one long request and the rest short requests
+    This keeps sequence lengths reasonable across a large IF range
     """
     if IF == 0:
-        # uniform 分布
+        # uniform distribution
         avg_len = total_tokens // batch_size
         seq_lens = torch.full((batch_size,), avg_len, dtype=torch.long)
         diff = total_tokens - seq_lens.sum().item()
@@ -84,14 +84,14 @@ def generate_seq_lens_from_IF(batch_size, total_tokens, IF):
         L_mean = total_tokens / batch_size
         L_max = int(L_mean * (1 + IF))
 
-        # 1个长请求，其余短请求
+        # one long request and the rest short requests
         n_max = 1
         n_short = batch_size - 1
 
-        # 计算短请求长度，确保非负
+        # Compute short request length and ensure it is nonnegative
         remaining = total_tokens - L_max
         if remaining < n_short:
-            # 如果剩余tokens不够均分，减小L_max
+            # If remaining tokens cannot be evenly distributed, reduce L_max
             L_max = total_tokens - n_short
             remaining = n_short
 
@@ -102,27 +102,27 @@ def generate_seq_lens_from_IF(batch_size, total_tokens, IF):
         seq_lens[0] = L_max
         seq_lens[1:] = L_short
 
-        # 处理余数
+        # Handle the remainder
         diff = total_tokens - seq_lens.sum().item()
         if diff != 0:
             seq_lens[-1] += diff
 
-        # 重新计算实际IF（因为可能有调整）
-        # 这里不返回IF，只返回序列长度
+        # Recompute actual IF because adjustments may have been made
+        # Return only sequence lengths, not IF
 
     return seq_lens
 
-# ==================== 阶段1：参数拟合 ====================
+# ==================== Stage 1: parameter fitting ====================
 
 def run_phase1_fitting():
     """
-    收集拟合数据，拟合参数 α, α_pre, α_post, β
-    使用随机采样
+    Collect fitting data and fit parameters α, α_pre, α_post, β
+    Use random sampling
     """
     np.random.seed(42)
     results = []
 
-    # --- 低并发区（用于拟合 α_pre，包含不同IF）---
+    # --- low-concurrency region(for fitting α_pre, including different IF values)---
     # BS: 20~46, IF: 0~10
     N_SAMPLES_LOW = 120
 
@@ -152,7 +152,7 @@ def run_phase1_fitting():
             'Latency': latency
         })
 
-    # --- 高并发区 uniform（用于拟合 α_post）---
+    # --- high-concurrency region uniform(for fitting α_post)---
     # BS: 56~80
     N_SAMPLES_HIGH_UNIFORM = 60
 
@@ -181,7 +181,7 @@ def run_phase1_fitting():
             'Latency': latency
         })
 
-    # --- 高并发区 skewed（用于拟合 β）---
+    # --- high-concurrency region skewed(for fitting β)---
     N_SAMPLES_HIGH_SKEWED = 120
 
     print("\n=== Phase 1: High Concurrency Skewed (BS 56~80) ===")
@@ -217,30 +217,30 @@ def run_phase1_fitting():
 
 def fit_parameters(df):
     """
-    拟合参数：
-    - α: baseline模型，用全部数据
-    - α_pre: 低并发区
-    - α_post: 高并发区 uniform
-    - β: 高并发区 skewed
+    Fit parameters:
+    - α: baseline model, using all data
+    - α_pre: low-concurrency region
+    - α_post: high-concurrency region uniform
+    - β: high-concurrency region skewed
     """
-    # --- α: baseline（全部数据）---
+    # --- α: baseline(all data)---
     L_sum = df['L_sum'].values.astype(float)
     T = df['Latency'].values
     alpha = np.sum(T * L_sum) / np.sum(L_sum ** 2)
 
-    # --- α_pre: 低并发区 ---
+    # --- α_pre: low-concurrency region ---
     df_low = df[df['Region'] == 'low']
     L_sum_low = df_low['L_sum'].values.astype(float)
     T_low = df_low['Latency'].values
     alpha_pre = np.sum(T_low * L_sum_low) / np.sum(L_sum_low ** 2)
 
-    # --- α_post: 高并发区 uniform ---
+    # --- α_post: high-concurrency region uniform ---
     df_high_uniform = df[(df['Region'] == 'high') & (df['IF'] == 0)]
     L_sum_high_u = df_high_uniform['L_sum'].values.astype(float)
     T_high_u = df_high_uniform['Latency'].values
     alpha_post = np.sum(T_high_u * L_sum_high_u) / np.sum(L_sum_high_u ** 2)
 
-    # --- β: 高并发区 skewed ---
+    # --- β: high-concurrency region skewed ---
     df_high_skewed = df[(df['Region'] == 'high') & (df['IF'] > 0)]
     IF_skewed = df_high_skewed['IF'].values
     T_skewed = df_high_skewed['Latency'].values
@@ -271,21 +271,21 @@ def fit_parameters(df):
 
     return params
 
-# ==================== 阶段2：验证 ====================
+# ==================== Stage 2: validation ====================
 
 def run_phase2_validation(params):
     """
-    分开测试低并发区和高并发区
+    Test low-concurrency and high-concurrency regions separately
     """
     np.random.seed(123)
     results = []
 
-    # ==================== 低并发区验证 ====================
-    # 测试 baseline vs 分段模型前半段 (α_pre × L_sum)
+    # ==================== low-concurrency regionvalidation ====================
+    # test baseline vs first segment of segmented model (α_pre × L_sum)
     N_SAMPLES_LOW = 150
 
     print("\n=== Phase 2: Low Concurrency Validation (BS 20~46) ===")
-    print("测试: Baseline (α×L_sum) vs 分段模型前半段 (α_pre×L_sum)")
+    print("test: Baseline (α×L_sum) vs first segment of segmented model (α_pre×L_sum)")
     for i in range(N_SAMPLES_LOW):
         bs = np.random.randint(20, 47)
         total_tokens = np.random.randint(80_000, 260_000)
@@ -302,7 +302,7 @@ def run_phase2_validation(params):
 
         L_sum = float(total_tokens)
         T_pred_naive = params['alpha'] * L_sum
-        T_pred_seg = params['alpha_pre'] * L_sum  # 分段模型前半段
+        T_pred_seg = params['alpha_pre'] * L_sum # first segment of segmented model
 
         results.append({
             'Batch_Size': bs,
@@ -317,12 +317,12 @@ def run_phase2_validation(params):
             'T_pred_seg': T_pred_seg
         })
 
-    # ==================== 高并发区验证 ====================
-    # 测试 baseline vs 分段模型后半段 (α_post × L_sum × (1 + β × IF))
+    # ==================== high-concurrency regionvalidation ====================
+    # test baseline vs second segment of segmented model (α_post × L_sum × (1 + β × IF))
     N_SAMPLES_HIGH = 150
 
     print("\n=== Phase 2: High Concurrency Validation (BS 56~80) ===")
-    print("测试: Baseline (α×L_sum) vs 分段模型后半段 (α_post×L_sum×(1+β×IF))")
+    print("test: Baseline (α×L_sum) vs second segment of segmented model (α_post×L_sum×(1+β×IF))")
     for i in range(N_SAMPLES_HIGH):
         bs = np.random.randint(56, 81)
         total_tokens = np.random.randint(100_000, 260_000)
@@ -339,7 +339,7 @@ def run_phase2_validation(params):
 
         L_sum = float(total_tokens)
         T_pred_naive = params['alpha'] * L_sum
-        T_pred_seg = params['alpha_post'] * L_sum * (1 + params['beta'] * actual_IF)  # 分段模型后半段
+        T_pred_seg = params['alpha_post'] * L_sum * (1 + params['beta'] * actual_IF) # second segment of segmented model
 
         results.append({
             'Batch_Size': bs,
@@ -361,14 +361,14 @@ def run_phase2_validation(params):
 
 def compute_mape(df):
     """
-    分段计算 MAPE
+    Compute MAPE by segment
     """
     def mape(actual, pred):
         return np.mean(np.abs((actual - pred) / actual)) * 100
 
     results = []
 
-    # 整体
+    # Overall
     mape_naive_all = mape(df['Latency'].values, df['T_pred_naive'].values)
     mape_seg_all = mape(df['Latency'].values, df['T_pred_seg'].values)
 
@@ -379,7 +379,7 @@ def compute_mape(df):
         'Improvement': (mape_naive_all - mape_seg_all) / mape_naive_all * 100
     })
 
-    # 阈值前
+    # Before threshold
     df_low = df[df['Region'] == 'low']
     if len(df_low) > 0:
         mape_naive_low = mape(df_low['Latency'].values, df_low['T_pred_naive'].values)
@@ -391,7 +391,7 @@ def compute_mape(df):
             'Improvement': (mape_naive_low - mape_seg_low) / mape_naive_low * 100
         })
 
-    # 阈值后
+    # After threshold
     df_high = df[df['Region'] == 'high']
     if len(df_high) > 0:
         mape_naive_high = mape(df_high['Latency'].values, df_high['T_pred_naive'].values)
@@ -414,16 +414,16 @@ def compute_mape(df):
     mape_df.to_csv("lab5_mape_results.csv", index=False)
     return mape_df
 
-# ==================== 绘图 ====================
+# ==================== Plotting ====================
 
 def plot_results(df_phase2, params, mape_df):
-    """生成4个独立的图：低并发区-线性模型、低并发区-分段模型、高并发区-线性模型、高并发区-分段模型"""
+    """Generate four separate plots: low-concurrency linear model, low-concurrency segmented model, high-concurrency linear model, high-concurrency segmented model"""
     set_academic_style()
 
     df_low = df_phase2[df_phase2['Region'] == 'low']
     df_high = df_phase2[df_phase2['Region'] == 'high']
 
-    # 采样，减少点的数量
+    # Sample to reduce the number of points
     df_low_sample = df_low.sample(n=60, random_state=42) if len(df_low) > 60 else df_low
     df_high_sample = df_high.sample(n=60, random_state=42) if len(df_high) > 60 else df_high
 
@@ -435,110 +435,110 @@ def plot_results(df_phase2, params, mape_df):
                        df_high['T_pred_naive'].max(),
                        df_high['T_pred_seg'].max()) * 1.1
 
-    # 获取MAPE值
+    # Get MAPE values
     mape_low_baseline = mape_df[mape_df['Region'] == 'B ≤ τ (Low)']['MAPE_Naive'].values[0]
     mape_low_seg = mape_df[mape_df['Region'] == 'B ≤ τ (Low)']['MAPE_Segmented'].values[0]
     mape_high_baseline = mape_df[mape_df['Region'] == 'B > τ (High)']['MAPE_Naive'].values[0]
     mape_high_seg = mape_df[mape_df['Region'] == 'B > τ (High)']['MAPE_Segmented'].values[0]
 
-    # ==================== 图1: 低并发区 - 线性模型 ====================
+    # ==================== Figure 1: low-concurrency region - linear model ====================
     fig, ax = plt.subplots(figsize=(5, 5))
     ax.scatter(df_low_sample['Latency'], df_low_sample['T_pred_naive'],
                c='#289c8e', s=60, alpha=0.7, edgecolors='black', linewidth=0.5)
     ax.plot([0, max_val_low], [0, max_val_low], 'k--', linewidth=1.5)
-    ax.set_xlabel('实测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
-    ax.set_ylabel('预测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_xlabel('Measured latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_ylabel('Predicted latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
     ax.set_xlim(0, max_val_low)
     ax.set_ylim(0, max_val_low)
     ax.set_aspect('equal')
-    ax.text(0.05, 0.95, '线性负载模型', transform=ax.transAxes,
+    ax.text(0.05, 0.95, 'Linear load model', transform=ax.transAxes,
             fontfamily=FONT_SIMSUN, fontsize=20, verticalalignment='top')
     ax.text(0.05, 0.87, f'MAPE = {mape_low_baseline:.2f}%', transform=ax.transAxes,
             fontfamily=FONT_TIMES, fontsize=20, verticalalignment='top')
     plt.tight_layout()
     plt.savefig('lab5_low_baseline_A800.png', dpi=600, bbox_inches='tight')
     plt.savefig('lab5_low_baseline_A800.svg', bbox_inches='tight')
-    print("图1 saved: lab5_low_baseline_A800.png/svg")
+    print("Figure 1 saved: lab5_low_baseline_A800.png/svg")
     plt.close()
 
-    # ==================== 图2: 低并发区 - 分段模型 ====================
+    # ==================== Figure 2: low-concurrency region - segmented model ====================
     fig, ax = plt.subplots(figsize=(5, 5))
     ax.scatter(df_low_sample['Latency'], df_low_sample['T_pred_seg'],
                c='#289c8e', s=60, alpha=0.7, edgecolors='black', linewidth=0.5)
     ax.plot([0, max_val_low], [0, max_val_low], 'k--', linewidth=1.5)
-    ax.set_xlabel('实测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
-    ax.set_ylabel('预测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_xlabel('Measured latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_ylabel('Predicted latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
     ax.set_xlim(0, max_val_low)
     ax.set_ylim(0, max_val_low)
     ax.set_aspect('equal')
-    ax.text(0.05, 0.95, '分段负载模型', transform=ax.transAxes,
+    ax.text(0.05, 0.95, 'Segmented load model', transform=ax.transAxes,
             fontfamily=FONT_SIMSUN, fontsize=20, verticalalignment='top')
     ax.text(0.05, 0.87, f'MAPE = {mape_low_seg:.2f}%', transform=ax.transAxes,
             fontfamily=FONT_TIMES, fontsize=20, verticalalignment='top')
     plt.tight_layout()
     plt.savefig('lab5_low_segmented_A800.png', dpi=600, bbox_inches='tight')
     plt.savefig('lab5_low_segmented_A800.svg', bbox_inches='tight')
-    print("图2 saved: lab5_low_segmented_A800.png/svg")
+    print("Figure 2 saved: lab5_low_segmented_A800.png/svg")
     plt.close()
 
-    # ==================== 图3: 高并发区 - 线性模型 ====================
+    # ==================== Figure 3: high-concurrency region - linear model ====================
     fig, ax = plt.subplots(figsize=(5, 5))
     ax.scatter(df_high_sample['Latency'], df_high_sample['T_pred_naive'],
                c='#ea8279', s=60, alpha=0.7, edgecolors='black', linewidth=0.5)
     ax.plot([0, max_val_high], [0, max_val_high], 'k--', linewidth=1.5)
-    ax.set_xlabel('实测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
-    ax.set_ylabel('预测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_xlabel('Measured latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_ylabel('Predicted latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
     ax.set_xlim(0, max_val_high)
     ax.set_ylim(0, max_val_high)
     ax.set_aspect('equal')
-    ax.text(0.05, 0.95, '线性负载模型', transform=ax.transAxes,
+    ax.text(0.05, 0.95, 'Linear load model', transform=ax.transAxes,
             fontfamily=FONT_SIMSUN, fontsize=20, verticalalignment='top')
     ax.text(0.05, 0.87, f'MAPE = {mape_high_baseline:.2f}%', transform=ax.transAxes,
             fontfamily=FONT_TIMES, fontsize=20, verticalalignment='top')
     plt.tight_layout()
     plt.savefig('lab5_high_baseline_A800.png', dpi=600, bbox_inches='tight')
     plt.savefig('lab5_high_baseline_A800.svg', bbox_inches='tight')
-    print("图3 saved: lab5_high_baseline_A800.png/svg")
+    print("Figure 3 saved: lab5_high_baseline_A800.png/svg")
     plt.close()
 
-    # ==================== 图4: 高并发区 - 分段模型 ====================
+    # ==================== Figure 4: high-concurrency region - segmented model ====================
     fig, ax = plt.subplots(figsize=(5, 5))
     ax.scatter(df_high_sample['Latency'], df_high_sample['T_pred_seg'],
                c='#ea8279', s=60, alpha=0.7, edgecolors='black', linewidth=0.5)
     ax.plot([0, max_val_high], [0, max_val_high], 'k--', linewidth=1.5)
-    ax.set_xlabel('实测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
-    ax.set_ylabel('预测耗时 (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_xlabel('Measured latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
+    ax.set_ylabel('Predicted latency (ms)', fontfamily=FONT_SIMSUN, fontsize=18)
     ax.set_xlim(0, max_val_high)
     ax.set_ylim(0, max_val_high)
     ax.set_aspect('equal')
-    ax.text(0.05, 0.95, '分段负载模型', transform=ax.transAxes,
+    ax.text(0.05, 0.95, 'Segmented load model', transform=ax.transAxes,
             fontfamily=FONT_SIMSUN, fontsize=20, verticalalignment='top')
     ax.text(0.05, 0.87, f'MAPE = {mape_high_seg:.2f}%', transform=ax.transAxes,
             fontfamily=FONT_TIMES, fontsize=20, verticalalignment='top')
     plt.tight_layout()
     plt.savefig('lab5_high_segmented_A800.png', dpi=600, bbox_inches='tight')
     plt.savefig('lab5_high_segmented_A800.svg', bbox_inches='tight')
-    print("图4 saved: lab5_high_segmented_A800.png/svg")
+    print("Figure 4 saved: lab5_high_segmented_A800.png/svg")
     plt.close()
 
 if __name__ == "__main__":
-    # 阶段1：拟合参数
+    # Stage 1:Fit parameters
     print("="*60)
     print("PHASE 1: Parameter Fitting")
     print("="*60)
     df_phase1 = run_phase1_fitting()
     params = fit_parameters(df_phase1)
 
-    # 阶段2：验证
+    # Stage 2: validation
     print("\n" + "="*60)
     print("PHASE 2: Validation")
     print("="*60)
     df_phase2 = run_phase2_validation(params)
 
-    # 计算MAPE
+    # Compute MAPE
     mape_df = compute_mape(df_phase2)
 
-    # 绘图
+    # Plotting
     plot_results(df_phase2, params, mape_df)
 
     print("\n" + "="*60)

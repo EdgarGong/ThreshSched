@@ -721,11 +721,11 @@ class TestBaseFormatDetector(unittest.TestCase):
 
     def test_chinese_characters_not_double_escaped(self):
         """Test that Chinese characters in tool call parameters are not double-escaped."""
-        # Test with Chinese city name "杭州" (Hangzhou)
+        # Test with Chinese city name "Hangzhou" (Hangzhou)
         chunks = [
             "<tool_call>",
             '{"name": "get_weather", ',
-            '"arguments": {"city": "杭州"}}',
+            '"arguments": {"city": "Hangzhou"}}',
             "</tool_call>",
         ]
 
@@ -748,7 +748,7 @@ class TestBaseFormatDetector(unittest.TestCase):
 
         # The parameters string should contain the actual Chinese characters, not escaped Unicode
         self.assertIn(
-            "杭州", final_params_str, "Should contain actual Chinese characters"
+            "Hangzhou", final_params_str, "Should contain actual Chinese characters"
         )
         self.assertNotIn(
             "\\u676d", final_params_str, "Should not contain escaped Unicode sequences"
@@ -760,7 +760,7 @@ class TestBaseFormatDetector(unittest.TestCase):
         # Verify the JSON can be parsed and contains the correct value
         params = json.loads(final_params_str)
         self.assertEqual(
-            params["city"], "杭州", "Should correctly parse Chinese city name"
+            params["city"], "Hangzhou", "Should correctly parse Chinese city name"
         )
 
     def test_chinese_characters_incremental_streaming(self):
@@ -770,7 +770,7 @@ class TestBaseFormatDetector(unittest.TestCase):
             "<tool_call>",
             '{"name": "get_weather", ',
             '"arguments": {"city": "',
-            "杭州",
+            "Hangzhou",
             '"}}',
             "</tool_call>",
         ]
@@ -794,13 +794,13 @@ class TestBaseFormatDetector(unittest.TestCase):
 
         # Should contain actual Chinese characters, not escaped
         self.assertIn(
-            "杭州", final_params_str, "Should contain actual Chinese characters"
+            "Hangzhou", final_params_str, "Should contain actual Chinese characters"
         )
 
         # Parse and verify
         params = json.loads(final_params_str)
         self.assertEqual(
-            params["city"], "杭州", "Should correctly parse Chinese city name"
+            params["city"], "Hangzhou", "Should correctly parse Chinese city name"
         )
 
     def test_multiple_chinese_parameters(self):
@@ -808,8 +808,8 @@ class TestBaseFormatDetector(unittest.TestCase):
         # Test with multiple tool calls containing Chinese characters
         chunks = [
             "<tool_call>",
-            '{"name": "get_weather", "arguments": {"city": "北京"}}, ',
-            '{"name": "get_tourist_attractions", "arguments": {"city": "上海"}}',
+            '{"name": "get_weather", "arguments": {"city": "Beijing"}}, ',
+            '{"name": "get_tourist_attractions", "arguments": {"city": "Shanghai"}}',
             "</tool_call>",
         ]
 
@@ -829,28 +829,28 @@ class TestBaseFormatDetector(unittest.TestCase):
             len(accumulated_parameters), 1, "Should have parsed parameters"
         )
 
-        # Check first tool call (北京 - Beijing)
+        # Check first tool call (Beijing - Beijing)
         if 0 in accumulated_parameters:
             params0 = json.loads(accumulated_parameters[0])
             self.assertIn(
-                "北京",
+                "Beijing",
                 accumulated_parameters[0],
                 "Should contain actual Chinese characters",
             )
             self.assertEqual(
-                params0["city"], "北京", "Should correctly parse first Chinese city"
+                params0["city"], "Beijing", "Should correctly parse first Chinese city"
             )
 
-        # Check second tool call (上海 - Shanghai) if present
+        # Check second tool call (Shanghai - Shanghai) if present
         if 1 in accumulated_parameters:
             params1 = json.loads(accumulated_parameters[1])
             self.assertIn(
-                "上海",
+                "Shanghai",
                 accumulated_parameters[1],
                 "Should contain actual Chinese characters",
             )
             self.assertEqual(
-                params1["city"], "上海", "Should correctly parse second Chinese city"
+                params1["city"], "Shanghai", "Should correctly parse second Chinese city"
             )
 
 

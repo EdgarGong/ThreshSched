@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
 from pathlib import Path
 
-# 加载数据
+# Load data
 json_file = Path("/Your_Path_To/ShareGPT_V3_unfiltered_cleaned_split.json")
 print(f"Loading data from {json_file}...")
 
@@ -14,8 +14,8 @@ with open(json_file, 'r') as f:
 
 print(f"Total records: {len(data)}")
 
-# 与 SGLang bench_serving.py 保持一致：
-# 过滤掉少于 2 轮的对话，只取前两轮，output 为 conversations[1]（第一条 GPT 回复）
+# Keep consistent with SGLang bench_serving.py:
+# Filter out conversations with fewer than 2 turns, keep only the first two turns, and set output to conversations[1] (the first GPT reply)
 lengths = []
 
 for record in data:
@@ -35,11 +35,11 @@ print(f"  Min: {lengths.min()}")
 print(f"  Max: {lengths.max()}")
 print(f"  Std: {lengths.std():.1f}")
 
-# 绘图
+# Plotting
 fig, ax = plt.subplots(figsize=(7, 3.5))
 
-# 根据数据范围自动调整 bin width
-bin_width = 50  # 对于这个数据范围，50 更合适
+# Automatically adjust bin width according to the data range
+bin_width = 50 # For this data range, 50 is more suitable
 max_length = lengths.max()
 bins = np.arange(0, max_length + bin_width, bin_width)
 
@@ -64,7 +64,7 @@ ax.spines["top"].set_visible(False)
 ax.spines["right"].set_visible(False)
 plt.tight_layout()
 
-# 保存图片
+# Save image
 output_dir = Path("/Your_Work_Path/myscripts")
 plt.savefig(output_dir / "sharegpt_lengths.png", dpi=200, bbox_inches="tight")
 plt.savefig(output_dir / "sharegpt_lengths.pdf", bbox_inches="tight")

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 把本次实验实际使用的 fake_decode.sh / pytorch_trace.sh / bench 脚本
-# 拼成一个文件写到 trace 目录里，文件名带时间戳。
+# Save the fake_decode.sh / pytorch_trace.sh / bench script actually used for this experiment
+# Combine them into one file in the trace directory with a timestamped filename.
 #
-# 用法：
-#   ./record_run_config.sh                         # 复用 fake_decode.sh 保存的 latest run dir
-#   ./record_run_config.sh shareGPT/thresh_dplb    # 写到 tmp/<YYYYMMDD>/shareGPT/thresh_dplb
-#   ./record_run_config.sh /path/to/trace_dir      # 也支持绝对路径
-#   ./record_run_config.sh "" bench_sharegpt.sh    # 记录指定的 bench 脚本
+# Usage:
+# ./record_run_config.sh             # Reuse the latest run directory saved by fake_decode.sh
+# ./record_run_config.sh shareGPT/thresh_dplb  # write to tmp/<YYYYMMDD>/shareGPT/thresh_dplb
+# ./record_run_config.sh /path/to/trace_dir   # absolute paths are also supported
+# ./record_run_config.sh "" bench_sharegpt.sh  # record the specified bench script
 
 set -euo pipefail
 

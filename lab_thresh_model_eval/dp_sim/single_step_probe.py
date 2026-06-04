@@ -133,7 +133,7 @@ def _make_scenarios() -> dict:
         batches=[uniform_batch(90, 600, 0.5, rng) for _ in range(NUM_DP)],
     )
 
-    # ── 2. 少而长 (few-long) ──────────────────────────────────────────────────
+    # ── 2. few-and-long (few-long) ──────────────────────────────────────────────────
     # Rank 0 ended up with few but very long requests (the "snowball" state)
     # Ranks 1-3 have normal loads
     s["few_long"] = Scenario(
@@ -168,7 +168,7 @@ def _make_scenarios() -> dict:
         ],
     )
 
-    # ── 4. High variance (高方差) ─────────────────────────────────────────────
+    # ── 4. High variance (high variance) ─────────────────────────────────────────────
     # Rank 0 has extreme bimodal distribution: a few very long + many very short
     # High IF but same total_tokens as others
     s["high_variance"] = Scenario(
@@ -193,7 +193,7 @@ def _make_scenarios() -> dict:
     s["snowball"] = Scenario(
         name="snowball",
         description=(
-            "Simulates the 少而长 snowball: R0 got fewer but longer requests\n"
+            "Simulates the few-and-long snowball: R0 got fewer but longer requests\n"
             "R0: 50 reqs × 2000 tok  (total=100k)\n"
             "R1: 90 reqs × 600 tok   (total=54k)\n"
             "R2: 90 reqs × 550 tok   (total=49.5k)\n"

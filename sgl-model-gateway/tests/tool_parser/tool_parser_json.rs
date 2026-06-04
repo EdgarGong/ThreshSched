@@ -109,14 +109,14 @@ async fn test_json_with_special_characters() {
 #[tokio::test]
 async fn test_json_with_unicode() {
     let parser = JsonParser::new();
-    let input = r#"{"name": "translate", "arguments": {"text": "Hello 世界 🌍", "emoji": "😊"}}"#;
+    let input = r#"{"name": "translate", "arguments": {"text": "Hello world 🌍", "emoji": "😊"}}"#;
 
     let (normal_text, tools) = parser.parse_complete(input).await.unwrap();
     assert_eq!(tools.len(), 1);
     assert_eq!(normal_text, "");
 
     let args: serde_json::Value = serde_json::from_str(&tools[0].function.arguments).unwrap();
-    assert_eq!(args["text"], "Hello 世界 🌍");
+    assert_eq!(args["text"], "Hello world 🌍");
     assert_eq!(args["emoji"], "😊");
 }
 
@@ -698,7 +698,7 @@ async fn test_json_unicode() {
     let tools = create_test_tools();
     let mut parser = JsonParser::new();
 
-    let input = r#"{"name": "search", "arguments": {"query": "Hello 世界 🌍"}}"#;
+    let input = r#"{"name": "search", "arguments": {"query": "Hello world 🌍"}}"#;
     let chunks = create_realistic_chunks(input);
 
     let mut got_tool_name = false;

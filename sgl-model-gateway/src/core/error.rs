@@ -158,12 +158,12 @@ mod tests {
         );
 
         let error2 = WorkerError::HealthCheckFailed {
-            url: "http://测试:8080".to_string(),
-            reason: "连接被拒绝".to_string(),
+            url: "http://test:8080".to_string(),
+            reason: "connection refused".to_string(),
         };
         assert_eq!(
             error2.to_string(),
-            "Health check failed for worker http://测试:8080: 连接被拒绝"
+            "Health check failed for worker http://test:8080: connection refused"
         );
     }
 

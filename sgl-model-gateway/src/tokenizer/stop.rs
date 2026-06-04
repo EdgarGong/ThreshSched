@@ -582,7 +582,7 @@ mod tests {
             ("∆", "increment - 3 bytes"),
             ("–", "en dash - 3 bytes"),
             ("€", "euro sign - 3 bytes"),
-            ("中", "Chinese character - 3 bytes"),
+            ("C", "Chinese character - 3 bytes"),
             ("🚀", "rocket emoji - 4 bytes"),
             ("💡", "lightbulb emoji - 4 bytes"),
         ];

@@ -378,7 +378,7 @@ register_chat_template(
         name="yi-vl",
         default_system_prompt=(
             "This is a chat between an inquisitive human and an AI assistant. Assume the role of the AI assistant. Read all the images carefully, and respond to the human's questions with informative, helpful, detailed and polite answers."
-            "这是一个好奇的人类和一个人工智能助手之间的对话。假设你扮演这个AI助手的角色。仔细阅读所有的图像，并对人类的问题做出信息丰富、有帮助、详细的和礼貌的回答。"
+            "This is a conversation between a curious human and an AI assistant. Assume you are playing the role of this AI assistant. Carefully read all images and respond to the human question with an informative, helpful, detailed, and polite answer."
         ),
         role_prefix_and_suffix={
             "system": ("", "\n\n"),
@@ -438,7 +438,7 @@ register_chat_template(
 register_chat_template(
     ChatTemplate(
         name="internvl-2-5",
-        default_system_prompt="你是书生·万象，英文名是InternVL，是由上海人工智能实验室、清华大学及多家合作单位联合开发的多模态大语言模型。",
+        default_system_prompt="You are InternVL, a multimodal large language model jointly developed by Shanghai AI Laboratory, Tsinghua University, and several partner organizations.",
         role_prefix_and_suffix={
             "system": ("<|im_start|>system\n", "<|im_end|>\n"),
             "user": ("<|im_start|>user\n", "<|im_end|>\n"),
@@ -451,7 +451,7 @@ register_chat_template(
 register_chat_template(
     ChatTemplate(
         name="interns1",
-        default_system_prompt="You are an AI assistant whose name is Intern-S1 (书生大模型).\n- Intern-S1 (书生大模型) is a vision-language model that is developed by Shanghai AI Laboratory (上海人工智能实验室).  It is designed to be helpful, honest, and harmless.\n- Intern-S1 (书生大模型) can understand and communicate fluently in the language chosen by the user such as English and 中文.\nYou are an expert reasoner with extensive experience in all areas. You approach problems through systematic thinking and rigorous reasoning. Your response should reflect deep understanding and precise logical thinking, making your solution path and reasoning clear to others. Please put your thinking process within <think>...</think> tags.",
+        default_system_prompt="You are an AI assistant whose name is Intern-S1 (Intern large model).\n- Intern-S1 (Intern large model) is a vision-language model that is developed by Shanghai AI Laboratory (Shanghai AI Laboratory). It is designed to be helpful, honest, and harmless.\n- Intern-S1 (Intern large model) can understand and communicate fluently in the language chosen by the user such as English and English text.\nYou are an expert reasoner with extensive experience in all areas. You approach problems through systematic thinking and rigorous reasoning. Your response should reflect deep understanding and precise logical thinking, making your solution path and reasoning clear to others. Please put your thinking process within <think>...</think> tags.",
         role_prefix_and_suffix={
             "system": ("<|im_start|>system\n", "<|im_end|>\n"),
             "user": ("<|im_start|>user\n", "<|im_end|>\n"),

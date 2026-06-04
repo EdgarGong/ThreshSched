@@ -1,20 +1,20 @@
 """
-从 attention_seq_lens.log 解析真实批次的序列长度分布，
-在 GPU 上逐条测量 decode kernel 延迟，输出带 T 的 CSV。
+Parse real-batch sequence length distributions from attention_seq_lens.log,
+measure decode kernel latency one by one on GPU, and output a CSV with T.
 
-输出 CSV 可直接用作 graham_calibrate.py 的 --holdout-csv，
-或传给 validate_graham_holdout.py 的 --test-csv。
+The output CSV can be used directly as graham_calibrate.py of --holdout-csv,
+or passed to validate_graham_holdout.py of --test-csv.
 
-用法：
+Usage:
   python3 measure_real_seqlens.py \\
       --log tmp/20260512/shareGPT/graham_lb/attention_seq_lens.log \\
       --out-csv real_seqlens_measured/measured_data.csv
 
-选项：
-  --dp INT       只保留指定 DP rank 的快照（默认全部 rank）
-  --warmup INT   每个 batch 测量前先运行 N 次预热（默认 5）
-  --repeats INT  取中位数的采样次数（默认 11）
-  --dedup        跳过与前一条完全相同 (BS, L_sum, L_max) 的重复快照
+Options:
+  --dp INT    Keep only snapshots for the specified DP rank (default: all ranks)
+  --warmup INT  Run N warmup iterations before measuring each batch (default: 5)
+  --repeats INT Number of samples for the median (default: 11)
+  --dedup    Skip snapshots whose (BS, L_sum, L_max) are identical to the previous one
 """
 
 import argparse
@@ -43,13 +43,13 @@ BETA       = 0.1234
 
 
 # ============================================================
-# 1. 解析日志
+# 1. Parse log
 # ============================================================
 
 def parse_log(log_path: str, dp_filter: int | None = None) -> list[dict]:
     """
-    解析 attention_seq_lens.log，返回每条快照的字段。
-    对 seq_lens 被截断（含 '...(+N more)'）的行，用均匀填充补齐缺失 slot。
+    Parse attention_seq_lens.log and return fields for each snapshot.
+    For truncated seq_lens (including '...(+N more)') rows, fill missing slots uniformly.
     """
     pattern = re.compile(
         r"attn_dp: (\d+).*?"
@@ -79,23 +79,23 @@ def parse_log(log_path: str, dp_filter: int | None = None) -> list[dict]:
             lsum    = int(m.group(6))
             raw_str = m.group(7)
 
-            # 检查是否截断
+            # Check whether truncated
             more_m = more_pattern.search(raw_str)
             truncated = more_m is not None
             n_missing = int(more_m.group(1)) if truncated else 0
 
-            # 解析已列出的整数
+            # Parse listed integers
             clean = more_pattern.sub("", raw_str)
             listed = [int(x.strip()) for x in clean.split(",") if x.strip().lstrip("-").isdigit()]
 
             if truncated and n_missing > 0:
-                # 用剩余 tokens 均匀填充缺失的 slot
+                # Fill missing slots uniformly with remaining tokens
                 listed_sum = sum(listed)
                 remaining  = lsum - listed_sum
-                # 尽量还原 lmax 正确性（listed 中已含 max 值，因为截断从末尾）
+                # Try to preserve lmax correctness(listed values already include max because truncation is from the tail)
                 fill_val = max(1, remaining // n_missing)
                 fill     = [fill_val] * n_missing
-                # 把余数加到最后一个 fill slot
+                # Add the remainder to the last fill slot
                 diff = remaining - fill_val * n_missing
                 if diff != 0:
                     fill[-1] = max(1, fill[-1] + diff)
@@ -103,13 +103,13 @@ def parse_log(log_path: str, dp_filter: int | None = None) -> list[dict]:
             else:
                 seq_lens = listed
 
-            # 校验
+            # Validate
             if len(seq_lens) != bs:
-                # 长度对不上时跳过（解析异常）
-                print(f"  [WARN] dp={dp_rank} bs={bs} len(seq_lens)={len(seq_lens)} 不匹配，跳过")
+                # Skip when lengths do not match (parse anomaly)
+                print(f" [WARN] dp={dp_rank} bs={bs} len(seq_lens)={len(seq_lens)} mismatch, skipping")
                 continue
             if sum(seq_lens) != lsum:
-                # 微调最后一个 slot 修正舍入误差
+                # Adjust the last slot to fix rounding error
                 diff = lsum - sum(seq_lens)
                 seq_lens[-1] = max(1, seq_lens[-1] + diff)
 
@@ -117,7 +117,7 @@ def parse_log(log_path: str, dp_filter: int | None = None) -> list[dict]:
                 "dp_rank":   dp_rank,
                 "bs":        bs,
                 "lsum":      lsum,
-                "lmax":      lmax,     # 来自日志的 max 字段，精确
+                "lmax":   lmax,   # exact max field from the log
                 "lmin":      lmin,
                 "seq_lens":  seq_lens,
                 "truncated": truncated,
@@ -127,7 +127,7 @@ def parse_log(log_path: str, dp_filter: int | None = None) -> list[dict]:
 
 
 # ============================================================
-# 2. GPU 测量
+# 2. GPU measurement
 # ============================================================
 
 def run_decode_kernel(seq_lens_list: list[int], warmup: int, repeats: int) -> float:
@@ -135,8 +135,8 @@ def run_decode_kernel(seq_lens_list: list[int], warmup: int, repeats: int) -> fl
     seq = torch.tensor(seq_lens_list, dtype=torch.int32, device="cpu")
 
     seq_blocks    = torch.ceil(seq.float() / PAGE_BLOCK_SIZE).int()
-    # .int() 强制转 int32；cumsum 在部分 PyTorch 版本会把 int32 提升为 int64，
-    # cat 后类型变 int64，而 FlashInfer plan() 期望 int32，不加 .int() 会读出垃圾值。
+    #.int() force conversion to int32; cumsum in some PyTorch versions promotes int32 to int64,
+    # cat after cat the type becomes int64, while FlashInfer plan() expects int32; without.int() it may read garbage values.
     kv_indptr     = torch.cat([torch.tensor([0]), torch.cumsum(seq_blocks, 0)]).int()
     last_page_len = (seq - (seq_blocks - 1) * PAGE_BLOCK_SIZE).int()
     num_blocks    = int(kv_indptr[-1].item())
@@ -165,7 +165,7 @@ def run_decode_kernel(seq_lens_list: list[int], warmup: int, repeats: int) -> fl
 
 
 # ============================================================
-# 3. 计算特征（与 validate_graham_holdout.py 一致）
+# 3. Compute features(consistent with validate_graham_holdout.py)
 # ============================================================
 
 def compute_features(bs: int, lsum: int, lmax: int, T: float) -> dict:
@@ -178,10 +178,10 @@ def compute_features(bs: int, lsum: int, lmax: int, T: float) -> dict:
     w          = waves_nsm(bs)
     paper_feat = lsum * (1 + BETA * actual_IF)
     waves_nsm_Lmax  = w * lmax
-    # waves_occ_Lmax: occupancy model — ceil(BS/N_SM) * L_max（单 kv_head）
+    # waves_occ_Lmax: occupancy model — ceil(BS/N_SM) * L_max(single kv_head)
     waves_occ       = math.ceil(bs / N_SM)
     waves_occ_Lmax  = waves_occ * lmax
-    # wave_cost = waves * L_max（NSM variant）
+    # wave_cost = waves * L_max(NSM variant)
     wave_cost       = w * lmax
     wave_cost_nsm   = w * lmax   # same as wave_cost for NSM config
 
@@ -221,33 +221,33 @@ def parse_args():
         default=os.path.join(here, "real_seqlens_measured", "measured_data.csv"),
     )
     parser.add_argument("--dp",      type=int, default=None,
-                        help="只保留该 DP rank 的快照（默认全部）")
+                        help="Keep only snapshots for this DP rank (default: all)")
     parser.add_argument("--max-bs",  type=int, default=200,
-                        help="过滤 BS 超过此值的快照（默认 200；大 BS 是请求积压突发状态，"
-                             "不代表稳态 decode，且 FlashInfer 对极大 BS 有兼容性问题）")
+                        help="Filter snapshots whose BS exceeds this value(default 200;large BS indicates a burst backlog state,"
+                             "does not represent steady-state decode, and FlashInfer has compatibility issues with extremely large BS)")
     parser.add_argument("--warmup",  type=int, default=5)
     parser.add_argument("--repeats", type=int, default=11)
     parser.add_argument("--dedup",   action="store_true",
-                        help="跳过与前一条完全相同 (BS, L_sum, L_max) 的快照")
+                        help="Skip snapshots whose (BS, L_sum, L_max) are identical to the previous snapshot")
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
 
-    print(f"解析日志: {args.log}")
+    print(f"Parse log: {args.log}")
     snapshots = parse_log(args.log, dp_filter=args.dp)
-    print(f"  共 {len(snapshots)} 条快照"
-          + (f"（DP{args.dp}）" if args.dp is not None else "（全部 rank）"))
+    print(f" Total {len(snapshots)} snapshots"
+          + (f"(DP{args.dp})" if args.dp is not None else "(all ranks)"))
 
-    # 过滤大 BS（请求积压突发状态）
+    # Filter large BS (burst backlog state)
     before = len(snapshots)
     snapshots = [s for s in snapshots if s["bs"] <= args.max_bs]
     if len(snapshots) < before:
-        print(f"  过滤 BS > {args.max_bs}：丢弃 {before - len(snapshots)} 条，"
-              f"剩余 {len(snapshots)} 条")
+        print(f" Filtered BS > {args.max_bs}: discarded {before - len(snapshots)} rows, "
+              f"remaining {len(snapshots)} rows")
 
-    # 去重
+    # Deduplicate
     if args.dedup:
         seen = set()
         filtered = []
@@ -256,10 +256,10 @@ def main():
             if key not in seen:
                 seen.add(key)
                 filtered.append(s)
-        print(f"  去重后: {len(filtered)} 条")
+        print(f" After deduplication: {len(filtered)} rows")
         snapshots = filtered
 
-    # 统计覆盖范围
+    # Coverage statistics
     bsv   = [s["bs"]   for s in snapshots]
     lsv   = [s["lsum"] for s in snapshots]
     lmv   = [s["lmax"] for s in snapshots]
@@ -269,7 +269,7 @@ def main():
     print(f"  L_sum: [{min(lsv)}, {max(lsv)}], median={np.median(lsv):.0f}")
     print(f"  L_max: [{min(lmv)}, {max(lmv)}], median={np.median(lmv):.0f}")
     print(f"  IF:    [{min(ifv):.2f}, {max(ifv):.2f}], median={np.median(ifv):.2f}")
-    print(f"  截断行（seq_lens 不完整，已均匀填充）: {trunc}/{len(snapshots)}")
+    print(f" Truncated rows (incomplete seq_lens, uniformly filled): {trunc}/{len(snapshots)}")
     print()
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out_csv)), exist_ok=True)
@@ -296,11 +296,11 @@ def main():
 
     df = pd.DataFrame(rows)
     df.to_csv(args.out_csv, index=False)
-    print(f"\n完成！共测量 {len(df)} 条，保存到 {args.out_csv}")
+    print(f"\nDone! Measured total {len(df)} rows, Saved to {args.out_csv}")
 
-    # 简单统计
+    # Simple statistics
     if len(df) > 0:
-        print(f"\n覆盖范围（实测）:")
+        print(f"\nCoverage range (measured):")
         print(f"  BS:    [{df['BS'].min()}, {df['BS'].max()}]")
         print(f"  L_sum: [{df['L_sum'].min()}, {df['L_sum'].max()}]")
         print(f"  L_max: [{df['L_max'].min()}, {df['L_max'].max()}]")

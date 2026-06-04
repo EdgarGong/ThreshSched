@@ -1,12 +1,12 @@
 """
-用真实 server.log 的 Decode batch 快照验证代价模型
+Validate the cost model with Decode batch snapshots from a real server.log
 T_pred = α_post × L_sum × (1 + β × IF)
 
-日志每行格式（示例）：
+Log line format (example):
 [2026-05-08 20:52:10 DP1 TP1 EP1] Decode batch [441],
   #running-req: 52, #token: 20187, ..., max_seq_len: 5404, avg_seq_len: 386, ...
 
-用法：
+Usage:
   python3 validate_real_log.py --log /path/to/server.log
   python3 validate_real_log.py --log /path/to/server.log --min-bs 52 --max-samples 100
 """
@@ -22,24 +22,24 @@ import flashinfer
 from flashinfer.testing.utils import bench_gpu_time
 import matplotlib.pyplot as plt
 
-# --- 模型配置 (Qwen3-30B-A3B) ---
+# --- model configuration (Qwen3-30B-A3B) ---
 PAGE_BLOCK_SIZE = 16
 NUM_KV_HEADS = 4
 NUM_QO_HEADS = 32
 HEAD_DIM = 128
 DTYPE = torch.bfloat16
 
-# --- 待验证的论文参数 ---
+# --- Paper parameters to validate ---
 ALPHA_POST = 1.4229e-6
 BETA = 0.1234
 TAU = 52
 
-# --- 实测拟合参数（来自 validate_cost_model.py 实验 2）---
+# --- Empirically fitted parameters (from validate_cost_model.py experiment 2)---
 ALPHA_POST_FITTED = 1.383382e-6
 BETA_FITTED = 0.1161
 
 
-# ==================== 日志解析 ====================
+# ==================== Log parsing ====================
 
 LOG_PATTERN = re.compile(
     r"Decode batch \[\d+\].*?"
@@ -51,9 +51,9 @@ LOG_PATTERN = re.compile(
 
 def parse_log(log_path, min_bs=TAU, max_bs=None, max_samples=None):
     """
-    从 server.log 提取 Decode batch 快照
-    只取 min_bs <= #running-req <= max_bs 的行
-    返回 list of dict: {BS, L_sum, L_max, L_mean, IF}
+    Extract Decode batch snapshots from server.log
+    Keep only min_bs <= #running-req <= max_bs rows
+    Return list of dict: {BS, L_sum, L_max, L_mean, IF}
     """
     samples = []
     with open(log_path) as f:
@@ -72,22 +72,22 @@ def parse_log(log_path, min_bs=TAU, max_bs=None, max_samples=None):
             IF = L_max / L_mean - 1
             samples.append(dict(BS=bs, L_sum=L_sum, L_max=L_max, L_mean=L_mean, IF=IF))
 
-    bs_desc = f"BS >= {min_bs}" + (f" 且 BS <= {max_bs}" if max_bs else "")
-    print(f"  解析到 {len(samples)} 条 {bs_desc} 的快照")
+    bs_desc = f"BS >= {min_bs}" + (f" and BS <= {max_bs}" if max_bs else "")
+    print(f" Parsed {len(samples)} rows {bs_desc} snapshots")
     if max_samples and len(samples) > max_samples:
-        # 均匀采样，保留多样性
+        # Uniformly sample to preserve diversity
         idx = np.linspace(0, len(samples) - 1, max_samples, dtype=int)
         samples = [samples[i] for i in idx]
-        print(f"  均匀采样至 {len(samples)} 条")
+        print(f" Uniformly sampled to {len(samples)} rows")
     return samples
 
 
-# ==================== 序列构造 ====================
+# ==================== Sequence construction ====================
 
 def make_seq_lens(BS, L_sum, L_max):
     """
-    从 (BS, L_sum, L_max) 构造序列长度：
-    1 个长序列 = L_max，其余均分剩余 tokens
+    Construct sequence lengths from (BS, L_sum, L_max):
+    1 long sequence = L_max, split the remaining tokens evenly
     """
     seq_lens = torch.zeros(BS, dtype=torch.long)
     seq_lens[0] = L_max
@@ -96,7 +96,7 @@ def make_seq_lens(BS, L_sum, L_max):
     if n_short <= 0:
         return seq_lens
     if remaining < 0:
-        # 极端情况：L_max > L_sum，全部设为 L_max/BS
+        # Extreme case:L_max > L_sum, set all to L_max/BS
         seq_lens[:] = max(1, L_sum // BS)
         return seq_lens
     short_base = max(1, remaining // n_short)
@@ -136,26 +136,26 @@ def run_decode_kernel(batch_size, seq_lens_tensor):
     return float(np.median(measurements))
 
 
-# ==================== 主实验 ====================
+# ==================== Main experiment ====================
 
 def run(log_path, min_bs, max_bs, max_samples, out_dir):
     os.makedirs(out_dir, exist_ok=True)
 
-    print(f"\n解析日志: {log_path}")
+    print(f"\nParse log: {log_path}")
     snapshots = parse_log(log_path, min_bs=min_bs, max_bs=max_bs, max_samples=max_samples)
     if not snapshots:
-        print("没有符合条件的快照，退出")
+        print("No matching snapshots, exiting")
         return
 
     rows = []
-    print(f"\n开始测量（共 {len(snapshots)} 个快照）...")
+    print(f"\nStarting measurement (total {len(snapshots)} snapshots)......")
     for i, s in enumerate(snapshots):
         BS, L_sum, L_max, L_mean_log = (
             s["BS"], s["L_sum"], s["L_max"], s["L_mean"]
         )
         seq_lens = make_seq_lens(BS, L_sum, L_max)
 
-        # 实际统计（构造后可能和 log 轻微不同）
+        # Actual statistics(may differ slightly from the log after construction)
         actual_L_max = seq_lens.max().item()
         actual_L_mean = seq_lens.float().mean().item()
         actual_IF = actual_L_max / actual_L_mean - 1
@@ -163,7 +163,7 @@ def run(log_path, min_bs, max_bs, max_samples, out_dir):
         T_actual = run_decode_kernel(BS, seq_lens)
         T_pred_paper   = ALPHA_POST        * L_sum * (1 + BETA        * actual_IF)
         T_pred_fitted  = ALPHA_POST_FITTED * L_sum * (1 + BETA_FITTED * actual_IF)
-        T_pred_linear  = ALPHA_POST        * L_sum  # 无 β 项 baseline
+        T_pred_linear = ALPHA_POST    * L_sum # baseline without beta term
 
         rows.append(dict(
             BS=BS, L_sum=L_sum, L_max=L_max,
@@ -181,7 +181,7 @@ def run(log_path, min_bs, max_bs, max_samples, out_dir):
     csv_path = os.path.join(out_dir, "real_log_results.csv")
     df.to_csv(csv_path, index=False)
 
-    # ==================== 分析 ====================
+    # ==================== Analysis ====================
     def mape(actual, pred):
         return np.mean(np.abs((actual - pred) / actual)) * 100
 
@@ -195,20 +195,20 @@ def run(log_path, min_bs, max_bs, max_samples, out_dir):
     corr_BS   = np.corrcoef(res_paper, df["BS"].values)[0, 1]
 
     print(f"\n{'='*60}")
-    print("分析结果")
+    print("Analysis results")
     print(f"{'='*60}")
-    print(f"  样本数:                  {len(df)}")
-    print(f"  BS 范围:                 {df['BS'].min()} ~ {df['BS'].max()}")
-    print(f"  L_sum 范围:              {df['L_sum'].min()} ~ {df['L_sum'].max()}")
-    print(f"  IF 范围:                 {df['actual_IF'].min():.2f} ~ {df['actual_IF'].max():.2f}")
+    print(f" Sample count:         {len(df)}")
+    print(f" BS range:         {df['BS'].min()} ~ {df['BS'].max()}")
+    print(f" L_sum range:       {df['L_sum'].min()} ~ {df['L_sum'].max()}")
+    print(f" IF range:         {df['actual_IF'].min():.2f} ~ {df['actual_IF'].max():.2f}")
     print()
     print(f"  MAPE (paper  α,β):       {mape_paper:.2f}%")
     print(f"  MAPE (fitted α,β):       {mape_fitted:.2f}%")
     print(f"  MAPE (linear, no β):     {mape_linear:.2f}%")
     print()
-    print(f"  残差(paper)与 IF   相关: {corr_IF:+.3f}  (大→β不准)")
-    print(f"  残差(paper)与 L_sum相关: {corr_Lsum:+.3f}  (大→α_post不准)")
-    print(f"  残差(paper)与 BS   相关: {corr_BS:+.3f}  (大→公式缺 BS 项)")
+    print(f" Residual (paper) correlation with IF: {corr_IF:+.3f} (large means beta is inaccurate)")
+    print(f" Residual (paper) correlation with L_sum: {corr_Lsum:+.3f} (large means alpha_post is inaccurate)")
+    print(f" Residual (paper) correlation with BS: {corr_BS:+.3f} (large means the formula is missing a BS term)")
 
     summary = dict(
         n=len(df),
@@ -217,7 +217,7 @@ def run(log_path, min_bs, max_bs, max_samples, out_dir):
     )
     pd.DataFrame([summary]).to_csv(os.path.join(out_dir, "real_log_summary.csv"), index=False)
 
-    # ==================== 绘图 ====================
+    # ==================== Plotting ====================
     _, axes = plt.subplots(1, 3, figsize=(15, 5))
     configs = [
         ("T_pred_paper",  f"Paper (α,β)\nMAPE={mape_paper:.2f}%"),
@@ -238,18 +238,18 @@ def run(log_path, min_bs, max_bs, max_samples, out_dir):
     plt.tight_layout()
     plt.savefig(os.path.join(out_dir, "real_log_results.png"), dpi=200, bbox_inches="tight")
     plt.close()
-    print(f"\n结果保存到 {out_dir}/")
+    print(f"\nResults saved to {out_dir}/")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--log", required=True, help="server.log 路径")
+    parser.add_argument("--log", required=True, help="server.log path")
     parser.add_argument("--min-bs", type=int, default=TAU,
-                        help=f"只取 #running-req >= 此值的行（默认 τ={TAU}）")
+                        help=f"Keep only #running-req >= this value rows(default τ={TAU})")
     parser.add_argument("--max-bs", type=int, default=None,
-                        help="只取 #running-req <= 此值的行（默认不限）")
+                        help="Keep only #running-req <= this value rows(default: unlimited)")
     parser.add_argument("--max-samples", type=int, default=150,
-                        help="最多使用多少个快照（均匀采样，默认 150）")
+                        help="Maximum number of snapshots to use(uniform sampling, default 150)")
     parser.add_argument("--out-dir", default="validate_results_real")
     args = parser.parse_args()
 

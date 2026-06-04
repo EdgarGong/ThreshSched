@@ -285,7 +285,7 @@ def _dispatch_thresh_dplb_v2(req: Request, ranks: List[DPRank], state: dict,
     ThreshDPLB v2 with two fixes:
       1. Algorithm 2: route long requests (input >= L_LONG) to rank with fewest long reqs.
       2. #req lower bound: penalise ranks that are "too empty" (< 70% of mean B)
-         to prevent the "少而长" snowball where a rank gets fewer but longer requests.
+         to prevent the "few-and-long" snowball where a rank gets fewer but longer requests.
     """
     inp    = req.input_len
     bs     = [r.B for r in ranks]

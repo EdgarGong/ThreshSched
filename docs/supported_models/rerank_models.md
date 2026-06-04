@@ -98,11 +98,11 @@ curl -X POST http://127.0.0.1:8001/v1/rerank \
   -H "Content-Type: application/json" \
   -d '{
     "model": "Qwen3-Reranker-0.6B",
-    "query": "法国首都是哪里？",
+    "query": "What is the capital of France?",
     "documents": [
-      "法国的首都是巴黎。",
-      "德国的首都是柏林。",
-      "香蕉是黄色的水果。"
+      "The capital of France is Paris.",
+      "The capital of Germany is Berlin.",
+      "Bananas are yellow fruits."
     ],
     "instruct": "Given a web search query, retrieve relevant passages that answer the query.",
     "top_n": 2,
@@ -134,9 +134,9 @@ Example (with `return_documents: true`):
 
 ```json
 [
-  {"score": 0.99, "document": "法国的首都是巴黎。", "index": 0},
-  {"score": 0.01, "document": "德国的首都是柏林。", "index": 1},
-  {"score": 0.00, "document": "香蕉是黄色的水果。", "index": 2}
+  {"score": 0.99, "document": "The capital of France is Paris.", "index": 0},
+  {"score": 0.01, "document": "The capital of Germany is Berlin.", "index": 1},
+  {"score": 0.00, "document": "Bananas are yellow fruits.", "index": 2}
 ]
 ```
 
@@ -154,8 +154,8 @@ Example (with `top_n: 2`):
 
 ```json
 [
-  {"score": 0.99, "document": "法国的首都是巴黎。", "index": 0},
-  {"score": 0.01, "document": "德国的首都是柏林。", "index": 1}
+  {"score": 0.99, "document": "The capital of France is Paris.", "index": 0},
+  {"score": 0.01, "document": "The capital of Germany is Berlin.", "index": 1}
 ]
 ```
 

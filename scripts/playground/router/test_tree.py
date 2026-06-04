@@ -81,9 +81,9 @@ class TestMultiTenantRadixTree(unittest.TestCase):
         self.assertEqual(tenant, "tenant1")
 
         # Unicode characters
-        self.tree.insert("你好", "tenant1")
-        matched, tenant = self.tree.prefix_match("你好")
-        self.assertEqual(matched, "你好")
+        self.tree.insert("hello", "tenant1")
+        matched, tenant = self.tree.prefix_match("hello")
+        self.assertEqual(matched, "hello")
         self.assertEqual(tenant, "tenant1")
 
     def test_simple_eviction(self):

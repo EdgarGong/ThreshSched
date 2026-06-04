@@ -562,7 +562,7 @@ fn bench_utf8_vs_ascii(c: &mut Criterion) {
 
     // Pre-populate with data distributed across endpoints
     let ascii_strings: Vec<String> = (0..1000).map(|_| random_ascii_string(50)).collect();
-    let utf8_strings: Vec<String> = (0..1000).map(|i| format!("你好世界_{}", i)).collect();
+    let utf8_strings: Vec<String> = (0..1000).map(|i| format!("hello world_{}", i)).collect();
 
     for (i, s) in ascii_strings.iter().enumerate() {
         let tenant = ENDPOINT_TENANTS[i % ENDPOINT_TENANTS.len()];

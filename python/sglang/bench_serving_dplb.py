@@ -1495,7 +1495,7 @@ def compute_long_tail_lens_bishe(
 ):
     """
     Generate a long-tailed distribution mimicking a context-window limited histogram.
-    
+
     The distribution is adjusted to match the target image:
     1. Mode (Peak) is approx 17-18% of full_len (e.g., ~2800 for 16k).
     2. It follows a smooth log-normal decay.
@@ -1504,54 +1504,54 @@ def compute_long_tail_lens_bishe(
     if num <= 0:
         return np.array([], dtype=int)
 
-    # --- 1. 参数计算与分布设计 ---
-    # 我们不使用随机的缩放，而是根据数学性质反推参数。
-    # 图中的峰值 (Mode) 大约在 2800 左右，即 full_len 的 17.5%
+    # --- 1. parameter calculation and distribution design ---
+    # We do not use random scaling; instead derive parameters from mathematical properties.
+    # The peak in the figure (Mode) is about 2800 around, i.e. full_len of 17.5%
     target_mode_ratio = 0.175
     target_mode = target_mode_ratio * full_len
 
-    # 为了保证曲线形状像图中那样平滑，我们需要一个适中的 sigma。
-    # 输入的 lognormal_sigma (默认1.0) 有点太宽了，这里做一个内部微调系数 0.7，
-    # 这样默认调用时效果最好。
+    # To keep the curve smooth like the figure, use a moderate sigma.
+    # The input lognormal_sigma (default 1.0) is a bit too wide, so use an internal adjustment factor 0.7,
+    # This works best for the default call.
     effective_sigma = lognormal_sigma * 0.7
-    
-    # Log-Normal 的性质: Mode = exp(mu - sigma^2)
-    # 反推 mu: mu = ln(Mode) + sigma^2
+
+    # Property of the log-normal distribution: Mode = exp(mu - sigma^2)
+    # Back-solve mu: mu = ln(Mode) + sigma^2
     mu = np.log(target_mode) + (effective_sigma ** 2)
 
-    # --- 2. 生成主体数据 (Main Body) ---
+    # --- 2. Generate main-body data (Main Body) ---
     num_main = int(num * main_fraction)
-    # 生成对数正态分布
+    # Generate a log-normal distribution
     main_raw = np.random.lognormal(mean=mu, sigma=effective_sigma, size=num_main)
-    
-    # --- 3. 生成尾部数据 (Tail Spike) ---
-    # 原图的尾部其实就是被截断的堆积。
-    # 但为了兼容 tail_mean_ratio 参数，我们允许在这里生成一部分额外的高位数据。
+
+    # --- 3. Generate tail data (Tail Spike) ---
+    # The original tail is the pileup caused by truncation.
+    # For compatibility with tail_mean_ratio, allow generating some additional high-value data here.
     num_tail = num - num_main
     if num_tail > 0:
-        # 按照参数生成正态分布的尾巴
+        # Generate a normal-distribution tail according to parameters
         loc = tail_mean_ratio * full_len
         scale = tail_std_ratio * full_len
         tail_raw = np.random.normal(loc=loc, scale=scale, size=num_tail)
     else:
         tail_raw = np.array([])
 
-    # --- 4. 合并与截断 (Clip) ---
+    # --- 4. Merge and clip (Clip) ---
     all_raw = np.concatenate([main_raw, tail_raw])
-    
-    # 核心步骤：所有超过 full_len 的值都会变成 full_len
-    # 这自然形成了图中 16K 处的那个深蓝色柱子
+
+    # Core step: all values greater than full_len become full_len
+    # This naturally creates the dark-blue bar at 16K in the figure
     all_lens = np.clip(all_raw, 1, full_len).astype(int)
-    
-    # --- 5. 混洗 ---
+
+    # --- 5. Shuffle ---
     np.random.shuffle(all_lens)
-    
-    # (可选) 打印均值以验证是否接近 5304.8
+
+    # (optional) Print the mean value to validate whether it is close to 5304.8
     # print(f"Generated Mean: {np.mean(all_lens):.1f}")
-    
+
     return all_lens
 
-# 使用示例 (参数保持默认或微调即可):
+# Usage example (keep parameters at defaults or adjust slightly):
 # lengths = compute_long_tail_lens(full_len=16000, num=10000)
 
 
@@ -1644,7 +1644,7 @@ def compute_fixed_total_input_lens(
     """
     if num <= 0:
         return np.array([], dtype=int)
-    
+
     if total_input_tokens < num * min_len:
         raise ValueError(
             f"total_input_tokens ({total_input_tokens}) must be at least "
@@ -1655,11 +1655,11 @@ def compute_fixed_total_input_lens(
         # Uniform distribution: each request gets approximately equal tokens
         base_len = total_input_tokens // num
         remainder = total_input_tokens % num
-        
+
         # Distribute the remainder tokens across the first 'remainder' requests
         lens = np.full(num, base_len, dtype=int)
         lens[:remainder] += 1
-        
+
         # Ensure all lengths are at least min_len
         if base_len < min_len:
             # If base_len is too small, we need to adjust
@@ -1682,7 +1682,7 @@ def compute_fixed_total_input_lens(
                             diff += 1
                             if diff == 0:
                                 break
-        
+
     elif distribution == "non-uniform":
         # Non-uniform distribution: use long-tail distribution and normalize
         # First, generate a long-tail distribution with a reasonable max_len
@@ -1757,7 +1757,7 @@ def compute_fixed_total_input_lens(
             lens[1:] = base_len
     else:
         raise ValueError(f"Unknown distribution: {distribution}. Must be 'uniform', 'non-uniform', or 'longtail'.")
-    
+
     # Final check: ensure sum is correct
     final_sum = np.sum(lens)
     if final_sum != total_input_tokens:
@@ -1775,7 +1775,7 @@ def compute_fixed_total_input_lens(
                     excess -= remove
                     if excess == 0:
                         break
-    
+
     # Shuffle to randomize order
     np.random.shuffle(lens)
     return lens.astype(int)
@@ -1921,7 +1921,7 @@ def sample_random_requests_fixed_total_input(
         distribution=distribution,
         min_len=min_input_len,
     )
-    
+
     # All requests have the same fixed output length
     output_lens = np.full(num_prompts, output_len, dtype=int)
 
@@ -2182,37 +2182,37 @@ def sample_random_requests_long_tail_output(
 #         full_len=output_full_len,
 #         range_ratio=range_ratio,
 #         num=num_prompts,
-#     )    
+#     )
 #     # output_lens = np.sort(output_lens)[::-1]
 
-#     # 绘制 output_lens 分布图
-    
+#   # Plot the output_lens distribution
+
 #     import matplotlib.font_manager as fm
 #     fm.fontManager.addfont()   # Font loading code here, if needed
 #     fm.fontManager.addfont()
-#     FONT_SIMSUN = 'SimSun'      # 宋体（用于中文）
-#     FONT_TIMES = 'Times New Roman'  # Times（用于英文/数学）
+#   FONT_SIMSUN = 'SimSun'   # SimSun (for CJK text)
+#   FONT_TIMES = 'Times New Roman' # Times (for English/math)
 
 #     try:
 #         import matplotlib.pyplot as plt
 
 #         fig, ax = plt.subplots(figsize=(10, 6))
 
-#         # 直方图，使用 density=True 计算概率密度
+#     # Histogram; use density=True to compute probability density
 #         weights = np.ones_like(output_lens) / len(output_lens)
 
-#         # 使用 weights 参数，去掉 density=True
+#     # Use the weights parameter and remove density=True
 #         counts, bins, patches = ax.hist(output_lens, bins=50, weights=weights, edgecolor='black', alpha=0.7)
 
-#         # 此时 y 轴的值已经是 0.05, 0.10 这种真实的比例了
-#         # 你的 formatter 现在可以正常工作了
-#         ax.set_ylabel('百分比 (%)', fontsize=18, fontfamily=FONT_SIMSUN)
-#         ax.set_xlabel('请求输出长度', fontsize=18, fontfamily=FONT_SIMSUN)
+#     # At this point, y-axis values are true proportions such as 0.05 and 0.10
+#     # the formatter now works correctly
+#     ax.set_ylabel('Percentage (%)', fontsize=18, fontfamily=FONT_SIMSUN)
+#     ax.set_xlabel('Request output length', fontsize=18, fontfamily=FONT_SIMSUN)
 
-#         # 设置刻度字体大小
+#     # Set tick font size
 #         ax.tick_params(axis='both', which='major', labelsize=18, labelfontfamily=FONT_TIMES)
 
-#         # 将y轴刻度转换为百分比
+#     # Convert y-axis ticks to percentages
 #         ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda y, _: f'{y * 100:.1f}'))
 
 #         plt.tight_layout()
@@ -2223,54 +2223,54 @@ def sample_random_requests_long_tail_output(
 #     except ImportError:
 #         print("matplotlib not installed, skipping distribution plot")
 #     # # -------------------------------------------------------------------------
-#     # # [Start of Fix] 重排序逻辑
+#   # # [Start of Fix] reordering logic
 #     # # -------------------------------------------------------------------------
-    
-#     # # 确定哪些位置属于 target_rank，哪些属于其他 ranks
+
+#   # # Determine which positions belong to target_rank and which belong to other ranks
 #     # positions_target = [i for i in range(num_prompts) if i % num_ranks == target_rank]
 #     # positions_other = [i for i in range(num_prompts) if i % num_ranks != target_rank]
-    
-#     # # 获取按长度降序排列的索引
+
+#   # # Get indices sorted by length descending
 #     # sorted_idx = np.argsort(output_lens)[::-1]  # descending
 
-#     # # 计算 target_rank 需要多少个请求
+#   # # Compute how many requests target_rank needs
 #     # num_target_slots = len(positions_target)
 
-#     # # 计算由 skew_factor 决定的“强制最长”请求数量
-#     # # 例如：skew_factor=0.5，表示 target_rank 50% 的容量必须是最长的那批任务
+#   # # Compute the force-longest request count determined by skew_factor
+#   # # For example:skew_factor=0.5, means target_rank 50% of capacity must use the longest task batch
 #     # num_top_forced = int(num_target_slots * skew_factor)
 
-#     # # 步骤 A: 提取全场最长的 Top N 个索引
+#   # # Step A: Extract global top-N longest indices
 #     # top_forced_indices = sorted_idx[:num_top_forced]
 
-#     # # 步骤 B: 提取剩余所有的索引池 (排除了最长的 Top N)
+#   # # Step B: Extract the pool of all remaining indices (excluding the top-N longest)
 #     # remaining_pool_indices = sorted_idx[num_top_forced:].copy()
 
-#     # # 步骤 C: 【关键修复】打乱剩余池，确保非 Skew 部分是随机负载
+#   # # Step C: [key fix]Shuffle the remaining pool to ensure the non-skew part is random load
 #     # np.random.shuffle(remaining_pool_indices)
 
-#     # # 步骤 D: 填充 target_rank 剩余所需的空位
+#   # # Step D: Fill the remaining slots needed by target_rank
 #     # num_fill_needed = num_target_slots - num_top_forced
 #     # random_fill_indices = remaining_pool_indices[:num_fill_needed]
 
-#     # # 步骤 E: 剩下的所有索引归其他 ranks
+#   # # Step E: assign all remaining indices to other ranks
 #     # rest_for_others_indices = remaining_pool_indices[num_fill_needed:]
 
-#     # # 构造最终的重排序数组
+#   # # Build the final reordered array
 #     # reordered_output = np.empty_like(output_lens)
-    
-#     # # 赋值给 target_rank (由“强制最长”和“随机填充”组成)
+
+#   # # Assign to target_rank (composed of force-longest and random fill)
 #     # indices_for_target = np.concatenate([top_forced_indices, random_fill_indices])
 #     # reordered_output[positions_target] = output_lens[indices_for_target]
-    
-#     # # 赋值给其他 ranks
+
+#   # # Assign to other ranks
 #     # reordered_output[positions_other] = output_lens[rest_for_others_indices]
-    
-#     # # 更新 output_lens
+
+#   # # Update output_lens
 #     # output_lens = reordered_output
 
 #     # -------------------------------------------------------------------------
-#     # [End of Fix] 
+#     # [End of Fix]
 #     # -------------------------------------------------------------------------
 
 
@@ -3335,14 +3335,14 @@ def _build_rank_lengths(
     rest = rng.integers(low, high + 1, size=rest_n)
     rest = _repair_sum_int(rest, rest_sum, min_short)
 
-    # 为了让 IF 更明显，除了 L_max 之外，其余请求尽量不要再冒出第二个特别长的
+    # To make IF more obvious, avoid allowing any request besides L_max to become a second especially long request
     second_cap = max(min_short, int(rest_mean * 1.15))
     rest = np.minimum(rest, second_cap)
     rest = _repair_sum_int(rest, rest_sum, min_short)
 
     lengths = rest.tolist()
 
-    # 把最长请求插到靠后位置，而不是一开始就插进去
+    # Insert the longest request later rather than at the beginning
     insert_idx = min(len(lengths), max(0, int(round(spike_pos * B)) - 1))
     lengths.insert(insert_idx, int(L_max))
 
@@ -3500,7 +3500,7 @@ def sample_min_token_failure_requests(
     for i in range(num_prompts):
         _, output_len = merged[i]
 
-        # 找到一个可用 prompt
+        # Find an available prompt
         while True:
             prompt = dataset[ptr % len(dataset)]
             ptr += 1

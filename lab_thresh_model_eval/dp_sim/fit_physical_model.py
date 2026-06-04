@@ -1,5 +1,5 @@
 """
-用现有 calibrate 数据拟合物理化三参数模型
+Fit a physicalized three-parameter model with existing calibration data
 
   T = α₁·L_sum + α₂·waves(BS)·L_max + c₀
 
@@ -7,11 +7,11 @@ where:
   waves(BS) = ceil(BS × N_kvhead / N_SM) = ceil(BS × 4 / 108)
   L_max     = (L_sum / BS) × (1 + actual_IF)
 
-数据来源：
-  phase1_raw.csv  -- IF=0，扫 BS × L_sum
-  phase2_raw.csv  -- L_sum=80k 固定，扫 BS × IF
+Data sources:
+  phase1_raw.csv -- IF=0, sweep BS × L_sum
+  phase2_raw.csv -- L_sum=80k fix, sweep BS × IF
 
-用法：
+Usage:
   python3 fit_physical_model.py
   python3 fit_physical_model.py --data-dir calibrate_results --out-dir fit_results
 """
@@ -91,14 +91,14 @@ def evaluate(df, alpha1, alpha2, c0, label="new"):
     res_paper = df["T"].values - T_paper.values
 
     print(f"\n{'─'*55}")
-    print(f"  样本数: {len(df)}")
-    print(f"  {'指标':<28} {'物理模型':>12}  {'论文公式':>12}")
+    print(f" Sample count: {len(df)}")
+    print(f" {'metric':<28} {'physical model':>12} {'paper formula':>12}")
     print(f"  {'MAPE':<28} {mape(df['T'], T_new):>11.2f}%  {mape(df['T'], T_paper):>11.2f}%")
 
     for name, col in [("IF", "actual_IF"), ("L_sum", "L_sum"), ("BS", "BS")]:
         c_new = float(np.corrcoef(res_new, df[col].values)[0, 1])
         c_pap = float(np.corrcoef(res_paper, df[col].values)[0, 1])
-        print(f"  残差 corr w/ {name:<15} {c_new:>+12.3f}   {c_pap:>+12.3f}")
+        print(f" Residual corr w/ {name:<15} {c_new:>+12.3f}  {c_pap:>+12.3f}")
     print(f"{'─'*55}")
 
     df = df.copy()
@@ -110,8 +110,8 @@ def evaluate(df, alpha1, alpha2, c0, label="new"):
 def plot(df, out_dir):
     fig, axes = plt.subplots(1, 2, figsize=(12, 5))
     for ax, col, title in [
-        (axes[0], "T_new",   f"物理模型  T = α₁·Lsum + α₂·waves·Lmax + c₀"),
-        (axes[1], "T_paper", f"论文公式  T = αpost·Lsum·(1+β·IF)"),
+        (axes[0], "T_new",  f"physical model T = α₁·Lsum + α₂·waves·Lmax + c₀"),
+        (axes[1], "T_paper", f"paper formula T = αpost·Lsum·(1+β·IF)"),
     ]:
         mp = mape(df["T"], df[col])
         sc = ax.scatter(df["T"], df[col], c=df["actual_IF"],
@@ -133,24 +133,24 @@ def plot(df, out_dir):
 
 
 def main(data_dir, out_dir):
-    print(f"加载数据: {data_dir}")
+    print(f"Load data: {data_dir}")
     df = load_data(data_dir)
-    print(f"  总样本数: {len(df)}  (phase1={len(df[df.src=='p1'])}, phase2={len(df[df.src=='p2'])})")
-    print(f"  BS 范围:  {df['BS'].min()} ~ {df['BS'].max()}")
-    print(f"  L_sum 范围: {df['L_sum'].min():.0f} ~ {df['L_sum'].max():.0f}")
-    print(f"  IF 范围:  {df['actual_IF'].min():.2f} ~ {df['actual_IF'].max():.2f}")
+    print(f" Total sample count: {len(df)} (phase1={len(df[df.src=='p1'])}, phase2={len(df[df.src=='p2'])})")
+    print(f" BS range: {df['BS'].min()} ~ {df['BS'].max()}")
+    print(f" L_sum range: {df['L_sum'].min():.0f} ~ {df['L_sum'].max():.0f}")
+    print(f" IF range: {df['actual_IF'].min():.2f} ~ {df['actual_IF'].max():.2f}")
 
     alpha1, alpha2, c0 = fit(df)
-    print(f"\n拟合结果 T = α₁·L_sum + α₂·waves(BS)·L_max + c₀")
-    print(f"  α₁  = {alpha1:.6e}   (≈ memory-bound 系数)")
-    print(f"  α₂  = {alpha2:.6e}   (≈ compute-bound / SM-wave 系数)")
-    print(f"  c₀  = {c0:.6e}   (固定开销, ms)")
-    print(f"\n对比参照:")
-    print(f"  论文 α_post = {ALPHA_POST:.6e},  β = {BETA:.4f}")
+    print(f"\nfit results T = α₁·L_sum + α₂·waves(BS)·L_max + c₀")
+    print(f" α₁ = {alpha1:.6e}  (≈ memory-bound coefficient)")
+    print(f" α₂ = {alpha2:.6e}  (≈ compute-bound / SM-wave coefficient)")
+    print(f" c₀ = {c0:.6e}  (fixed overhead, ms)")
+    print(f"\nComparison reference:")
+    print(f" paper α_post = {ALPHA_POST:.6e}, β = {BETA:.4f}")
 
     df_eval = evaluate(df, alpha1, alpha2, c0)
 
-    # 按 source 分组再看一遍
+    # Review again grouped by source
     for src, label in [("p1", "Phase1 (IF=0)"), ("p2", "Phase2 (var-IF)")]:
         sub = df_eval[df_eval.src == src]
         print(f"\n  [{label}]  MAPE_new={mape(sub['T'],sub['T_new']):.2f}%"
@@ -158,13 +158,13 @@ def main(data_dir, out_dir):
 
     plot(df_eval, out_dir)
 
-    # 保存结果
+    # Save results
     os.makedirs(out_dir, exist_ok=True)
     params_df = pd.DataFrame([dict(alpha1=alpha1, alpha2=alpha2, c0=c0,
                                    paper_alpha_post=ALPHA_POST, paper_beta=BETA)])
     params_df.to_csv(os.path.join(out_dir, "fit_params.csv"), index=False)
     df_eval.to_csv(os.path.join(out_dir, "fit_data.csv"), index=False)
-    print(f"\n结果保存到 {out_dir}/")
+    print(f"\nResults saved to {out_dir}/")
 
 
 if __name__ == "__main__":

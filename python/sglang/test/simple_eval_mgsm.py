@@ -53,7 +53,7 @@ LANG_TO_INSTRUCTIONS = {
     "fr": """Résolvez ce problème de mathématiques. Donnez les étapes de raisonnement avant de fournir la réponse finale sur la dernière ligne elle-même dans le format de "Réponse:". N'ajoutez rien d'autre que la réponse entière après "Réponse:".
 
 {input}""",
-    "ja": """の数学の問題を解いてください。最終的な答えを出す前に、解答の推論過程を記述してください。そして最後の行には "答え:" の形式で答えを記述し、その後には整数の答え以外何も追加しないでください。
+    "ja": """Solve this math problem. Before giving the final answer, describe the reasoning process. The final line should be exactly in the form "Answer:" followed by the integer answer only.
 
 {input}""",
     "ru": """Решите эту математическую задачу. Объясните шаги рассуждения перед тем, как дать окончательный ответ в последней строке сам по себе в формате "Ответ:". Не добавляйте ничего, кроме целочисленного ответа после "Ответ:".
@@ -68,7 +68,7 @@ LANG_TO_INSTRUCTIONS = {
     "th": """แก้ปัญหาคณิตศาสตร์นี้ ให้ให้ขั้นตอนการใช้เหตุผลก่อนที่จะให้คำตอบสุดท้ายในบรรทัดสุดท้ายโดยอยู่ในรูปแบบ "คำตอบ:" ไม่ควรเพิ่มอะไรนอกจากคำตอบที่เป็นจำนวนเต็มหลังจาก "คำตอบ:"
 
 {input}""",
-    "zh": """解决这个数学问题。在最后一行给出答案前，请提供推理步骤。最后一行应该以 "答案: " 的形式独立给出答案。在 "答案：" 后不要添加除整数答案之外的任何内容。
+    "zh": """Solve this math problem. Before giving the answer on the final line, provide the reasoning steps. The final line should independently use the form "Answer: ". After "Answer:" do not add anything except the integer answer.
 
 {input}""",
 }
@@ -79,12 +79,12 @@ LANG_TO_ANSWER_PREFIX = {
     "de": "Antwort",
     "es": "Respuesta",
     "fr": "Réponse",
-    "ja": "答え",
+    "ja": "Answer",
     "ru": "Ответ",
     "sw": "Jibu",
     "te": "సమాధానం",
     "th": "คำตอบ",
-    "zh": "答案",
+    "zh": "Answer",
 }
 
 

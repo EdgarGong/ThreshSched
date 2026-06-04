@@ -1,16 +1,16 @@
 """
-Holdout 泛化验证：用 calibrate 数据离线拟合一组系数，在 seq_lens.log 真实样本上做预测。
+Holdout generalization validation: fit coefficients offline with calibration data and predict real samples from seq_lens.log.
 
-之前的 sim_flashinfer_waves.py 报告的 MAPE 都是 in-sample（同一份 df 既拟合又评估），
-对多特征模型而言 MAPE 低和"残差与特征相关性≈0"都是数学上自然的结果。
+Previous MAPE reports from sim_flashinfer_waves.py are all in-sample (the same DataFrame is used for fitting and evaluation),
+For multi-feature models, low MAPE and residual-feature correlation near zero are mathematically natural results.
 
-本脚本明确分离：
-  train = calibrate_results 的 phase1 + phase2 (~120 个合成测量点)
-  test  = seq_lens.log 的真实采样 (~86 个)
+This script explicitly separates:
+  train = calibrate_results of phase1 + phase2 (~120 synthetic measurement points)
+  test = real samples from seq_lens.log (~86 samples)
 
-并对若干候选模型同时报告 in-sample 与 holdout 的 MAPE，看跨分布泛化是否成立。
+Report in-sample and holdout MAPE for several candidate models to test cross-distribution generalization.
 
-用法：
+Usage:
   python3 validate_graham_holdout.py \
       --calibrate-dir calibrate_results \
       --test-csv wave_sim_results_seq_lens_log_actual/wave_sim_data.csv \
@@ -28,7 +28,7 @@ import pandas as pd
 from sim_flashinfer_waves import load_calibrate_rows
 
 
-# 待验证的模型集合：与 sim_flashinfer_waves.evaluate_models 一致
+# model set to validate: consistent with sim_flashinfer_waves.evaluate_models
 MODELS: List[tuple] = [
     ("paper_expanded",     ["L_sum", "paper_feat"]),
     ("old_waves_nsm_lmax", ["L_sum", "waves_nsm_Lmax"]),
@@ -126,12 +126,12 @@ def print_summary(results: List[HoldoutResult], train: pd.DataFrame, test: pd.Da
             f"{r.residual_corr_test['L_sum']:>+11.3f}"
         )
     print("=" * 96)
-    print("说明:")
-    print("  in-sample = 在 train (calibrate) 上的训练误差")
-    print("  holdout   = 用 train 上的固定系数预测 test (真实 log) 的误差")
-    print("  Δ         = holdout - in-sample，越小说明泛化越好")
-    print("  corr_*    = 在 test 上的残差与特征的相关性；多特征 OLS 在 train 上 corr≈0 是恒等式，")
-    print("              但在 test 上 corr 不再恒为 0，所以这里 corr 才有诊断意义")
+    print("Description:")
+    print(" in-sample = training error on train (calibrate)")
+    print(" holdout  = error from predicting test (real log) with fixed coefficients from train")
+    print(" Δ     = holdout - in-sample, smaller means better generalization")
+    print(" corr_*  = residual-feature correlation on test; for multi-feature OLS, corr~=0 on train is an identity,")
+    print("       but corr is no longer guaranteed to be 0 on test, so it is diagnostic here")
 
 
 def save_results(results: List[HoldoutResult], out_dir: str) -> None:
@@ -164,8 +164,8 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument("--out-dir", default=os.path.join(here, "validate_holdout_results"))
-    # train 这边构造 calibrate seq_lens 时用的 CTA / 顺序 / 分布，应与之前
-    # sim_flashinfer_waves.py 在 calibrate 上的 run 保持一致
+    # The CTA/order/distribution used to construct calibrate seq_lens on train should match the previous
+    # sim_flashinfer_waves.py run on calibrate
     parser.add_argument("--cta-order", choices=["request_outer", "kv_head_outer"], default="request_outer")
     parser.add_argument("--ctas-per-sm", type=int, default=2)
     parser.add_argument("--length-dist", choices=["one_long", "random"], default="one_long")
@@ -194,7 +194,7 @@ def main() -> None:
     test = pd.read_csv(args.test_csv)
     print(f"  -> {len(test)} samples")
 
-    # 确保 test 里有所有需要的特征列
+    # Ensure test has all required feature columns
     needed = {"T", "BS", "L_sum", "L_max", "actual_IF",
               "paper_feat", "waves_nsm_Lmax", "waves_occ_Lmax",
               "wave_cost", "wave_cost_nsm", "graham_occ", "graham_nsm", "BS_Lmax"}

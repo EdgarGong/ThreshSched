@@ -137,13 +137,13 @@ class Glm4MoeDetector(BaseFormatDetector):
     Assumes function call format (with actual newlines):
       <tool_call>get_weather
       <arg_key>city</arg_key>
-      <arg_value>北京</arg_value>
+      <arg_value>Beijing</arg_value>
       <arg_key>date</arg_key>
       <arg_value>2024-06-27</arg_value>
       </tool_call>
 
     Or with literal \n characters (escaped as \\n in the output):
-      <tool_call>get_weather\n<arg_key>city</arg_key>\n<arg_value>北京</arg_value>\n</tool_call>
+      <tool_call>get_weather\n<arg_key>city</arg_key>\n<arg_value>Beijing</arg_value>\n</tool_call>
 
     Uses a streaming state machine to convert XML to JSON incrementally for maximum speed.
     """

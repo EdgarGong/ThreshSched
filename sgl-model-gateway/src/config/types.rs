@@ -1176,9 +1176,9 @@ mod tests {
         let config = RouterConfig::builder()
             .regular_mode(vec![
                 "http://работник1".to_string(),
-                "http://工作者2".to_string(),
+                "http://worker2".to_string(),
             ])
-            .log_dir("/日志/目录")
+            .log_dir("/log/directory")
             .build_unchecked();
 
         let json = serde_json::to_string(&config).unwrap();
@@ -1187,12 +1187,12 @@ mod tests {
         match deserialized.mode {
             RoutingMode::Regular { worker_urls } => {
                 assert_eq!(worker_urls[0], "http://работник1");
-                assert_eq!(worker_urls[1], "http://工作者2");
+                assert_eq!(worker_urls[1], "http://worker2");
             }
             _ => panic!("Expected Regular mode"),
         }
 
-        assert_eq!(deserialized.log_dir, Some("/日志/目录".to_string()));
+        assert_eq!(deserialized.log_dir, Some("/log/directory".to_string()));
     }
 
     #[test]

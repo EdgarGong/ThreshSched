@@ -312,12 +312,12 @@ def print_conclusion(records, steps, lat_mat, imbal):
                max(step, key=lambda d: step[d]["sum_tokens"])
         )
         print(f"\n  [seq_lens.log, {n} aligned steps]")
-        print(f"  max_seq_len 最高 rank = total_tokens 最高 rank 的比例: {agree_maxsl/n*100:.1f}%")
-        print(f"  IF 最高 rank          = total_tokens 最高 rank 的比例: {agree_IF/n*100:.1f}%")
+        print(f" max_seq_len highest rank = total_tokens highest rank proportion: {agree_maxsl/n*100:.1f}%")
+        print(f" IF highest rank     = total_tokens highest rank proportion: {agree_IF/n*100:.1f}%")
         if agree_maxsl / n < 0.7:
-            print("  → max_seq_len 与 total_tokens 常常指向不同 rank，是不一致的指标")
+            print(" → max_seq_len and total_tokens often point to different ranks and are inconsistent metrics")
         else:
-            print("  → max_seq_len 与 total_tokens 基本一致")
+            print(" → max_seq_len and total_tokens are basically consistent")
 
     if lat_mat is not None:
         n_steps = lat_mat.shape[0]
@@ -325,17 +325,17 @@ def print_conclusion(records, steps, lat_mat, imbal):
         counts = np.bincount(bottleneck, minlength=NUM_DP)
         dominant = np.argmax(counts)
         print(f"\n  [trace, {n_steps} steps]")
-        print(f"  最频繁成为瓶颈的 rank: DP{dominant} ({counts[dominant]/n_steps*100:.1f}% 的步)")
-        print(f"  平均延迟不均衡 imbalance: {imbal.mean():.3f} (p95={np.percentile(imbal,95):.3f})")
+        print(f" Rank most frequently becoming the bottleneck: DP{dominant} ({counts[dominant]/n_steps*100:.1f}% of steps)")
+        print(f" Average latency imbalance imbalance: {imbal.mean():.3f} (p95={np.percentile(imbal,95):.3f})")
         if imbal.mean() > 0.3:
-            print("  → 存在显著的 DP 不均衡，约有 30%+ 的 max-rank 超额等待")
+            print(" → Significant DP imbalance exists, with about 30%+ excess waiting on max-rank")
         else:
-            print("  → 不均衡程度较低")
+            print(" → Imbalance is low")
 
         # Check: does the rank with most total_tokens tend to be slowest?
         # We don't have per-step total_tokens in trace, so just note the limitation
-        print(f"\n  注：trace 中无 seq_lens 信息，无法直接对比 max_seq_len 与实际延迟")
-        print(f"  建议结合 Part 1 的采样数据作参考推断")
+        print(f"\n Note: the trace has no seq_lens information, so max_seq_len cannot be directly compared with actual latency")
+        print(f" Use the sampled data from Part 1 for reference inference")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

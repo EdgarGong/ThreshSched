@@ -1014,7 +1014,7 @@ do
         export STREAMS_PER_DEVICE=32
         export DEEP_NORMAL_MODE_USE_INT8_QUANT=1
 
-        # P节点
+        # P node
         python -m sglang.launch_server --model-path ${MODEL_PATH} --disaggregation-mode prefill \
         --host ${P_IP[$i]} --port 8000 --disaggregation-bootstrap-port 8995 --trust-remote-code \
         --nnodes 1 --node-rank $i --tp-size 16 --dp-size 16 --mem-fraction-static 0.6 \

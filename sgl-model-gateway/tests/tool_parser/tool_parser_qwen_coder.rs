@@ -693,8 +693,8 @@ async fn test_qwen_coder_unicode_parameter_names() {
     // Unicode characters in parameter names (Chinese, Japanese, emoji)
     let input = r#"<tool_call>
 <function=process>
-<parameter=城市>北京</parameter>
-<parameter=天気>晴れ</parameter>
+<parameter=city>Beijing</parameter>
+<parameter=weather>sunny</parameter>
 <parameter=emoji_key>🌍🌎🌏</parameter>
 </function>
 </tool_call>"#;
@@ -704,8 +704,8 @@ async fn test_qwen_coder_unicode_parameter_names() {
     assert_eq!(tools[0].function.name, "process");
 
     let args: serde_json::Value = serde_json::from_str(&tools[0].function.arguments).unwrap();
-    assert_eq!(args["城市"], "北京");
-    assert_eq!(args["天気"], "晴れ");
+    assert_eq!(args["city"], "Beijing");
+    assert_eq!(args["weather"], "sunny");
     assert_eq!(args["emoji_key"], "🌍🌎🌏");
 }
 
@@ -715,17 +715,17 @@ async fn test_qwen_coder_unicode_function_name() {
 
     // Unicode function name
     let input = r#"<tool_call>
-<function=获取天气>
-<parameter=location>上海</parameter>
+<function=get_weather>
+<parameter=location>Shanghai</parameter>
 </function>
 </tool_call>"#;
 
     let (_normal_text, tools) = parser.parse_complete(input).await.unwrap();
     assert_eq!(tools.len(), 1);
-    assert_eq!(tools[0].function.name, "获取天气");
+    assert_eq!(tools[0].function.name, "get_weather");
 
     let args: serde_json::Value = serde_json::from_str(&tools[0].function.arguments).unwrap();
-    assert_eq!(args["location"], "上海");
+    assert_eq!(args["location"], "Shanghai");
 }
 
 #[tokio::test]

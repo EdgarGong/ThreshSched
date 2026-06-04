@@ -1,12 +1,12 @@
 """
-重新标定代价模型，引入 BS 修正：
+Recalibrate the cost model and introduce a BS correction:
     T = α(BS) × L_sum × (1 + β_eff(IF) × min(IF, IF_CAP))
 
-两阶段：
-  Phase 1: 固定 IF=0，扫 (BS, L_sum) → 拟合 α(BS)
-  Phase 2: 固定 L_sum，扫 (BS, IF)  → 拟合 β（看 β 是否依赖 BS）
+Two phases:
+  Phase 1: fix IF=0, sweep (BS, L_sum) → Fit α(BS)
+  Phase 2: fix L_sum, sweep (BS, IF) → Fit β(check whether beta depends on BS)
 
-用法：
+Usage:
   python3 calibrate_model.py
   python3 calibrate_model.py --exp 1
   python3 calibrate_model.py --exp 2
@@ -23,17 +23,17 @@ from flashinfer.testing.utils import bench_gpu_time
 import matplotlib.pyplot as plt
 from scipy.optimize import curve_fit
 
-# --- 模型配置 (Qwen3-30B-A3B) ---
+# --- model configuration (Qwen3-30B-A3B) ---
 PAGE_BLOCK_SIZE = 16
 NUM_KV_HEADS = 4
 NUM_QO_HEADS = 32
 HEAD_DIM = 128
 DTYPE = torch.bfloat16
 
-# --- 旧参数（对照用）---
+# --- Old parameters (for comparison)---
 ALPHA_POST_PAPER = 1.4229e-6
 BETA_PAPER = 0.1234
-IF_CAP = 12  # IF 超过此值视为饱和，clamp 处理
+IF_CAP = 12 # IF above this value is treated as saturated and clamped
 
 
 # ==================== Kernel ====================
@@ -65,7 +65,7 @@ def run_decode_kernel(batch_size, seq_lens_tensor):
 
 
 def make_seq_lens_uniform(batch_size, total_tokens):
-    """Uniform 分布（IF=0）"""
+    """Uniform distribution(IF=0)"""
     base = total_tokens // batch_size
     seq_lens = torch.full((batch_size,), base, dtype=torch.long)
     seq_lens[0] += total_tokens - seq_lens.sum().item()
@@ -73,7 +73,7 @@ def make_seq_lens_uniform(batch_size, total_tokens):
 
 
 def make_seq_lens_from_IF(batch_size, total_tokens, IF):
-    """1 长 + (N-1) 短"""
+    """one long plus (N-1) short"""
     if IF == 0:
         return make_seq_lens_uniform(batch_size, total_tokens)
     L_mean = total_tokens / batch_size
@@ -91,18 +91,18 @@ def make_seq_lens_from_IF(batch_size, total_tokens, IF):
     return seq_lens
 
 
-# ==================== Phase 1: 拟合 α(BS) ====================
+# ==================== Phase 1: Fit α(BS) ====================
 
 def phase1_fit_alpha(out_dir):
     """
-    固定 IF=0（uniform），扫 (BS, L_sum)
-    每个 BS 用多个 L_sum 做线性回归，得到 α(BS) = T/L_sum 的斜率
+    fix IF=0(uniform), sweep (BS, L_sum)
+    For each BS, use multiple L_sum values for linear regression to obtain the slope alpha(BS)=T/L_sum
     """
     BS_LIST   = [52, 60, 70, 80, 90, 100, 110, 120, 140, 160]
     LSUM_LIST = [20_000, 30_000, 40_000, 60_000, 80_000, 100_000, 120_000, 150_000]
 
     rows = []
-    print(f"\n{'='*60}\nPhase 1: 固定 IF=0，扫 (BS, L_sum)\n{'='*60}")
+    print(f"\n{'='*60}\nPhase 1: fix IF=0, sweep (BS, L_sum)\n{'='*60}")
     for bs in BS_LIST:
         for L_sum in LSUM_LIST:
             seq_lens = make_seq_lens_uniform(bs, L_sum)
@@ -113,7 +113,7 @@ def phase1_fit_alpha(out_dir):
     df = pd.DataFrame(rows)
     df.to_csv(os.path.join(out_dir, "phase1_raw.csv"), index=False)
 
-    # 每个 BS 用最小二乘拟合斜率（过原点）
+    # For each BS, fit the slope by least squares through the origin
     alpha_by_bs = {}
     for bs in BS_LIST:
         sub = df[df["BS"] == bs]
@@ -125,12 +125,12 @@ def phase1_fit_alpha(out_dir):
     bs_arr   = np.array(sorted(alpha_by_bs.keys()), dtype=float)
     alpha_arr = np.array([alpha_by_bs[b] for b in bs_arr])
 
-    print(f"\n  --- α(BS) 拟合结果 ---")
+    print(f"\n --- α(BS) fit results ---")
     print(f"  {'BS':>4} | {'α_fitted':>12} | {'vs paper':>10}")
     for b, a in zip(bs_arr, alpha_arr):
         print(f"  {int(b):>4} | {a:.6e} | {(a-ALPHA_POST_PAPER)/ALPHA_POST_PAPER*100:+.1f}%")
 
-    # 拟合函数形式：α(BS) = a + b/BS  （低BS时开销大，高BS趋近常数）
+    # Fit function form:α(BS) = a + b/BS (larger overhead at low BS, approaching a constant at high BS)
     def alpha_func(bs, a, b):
         return a + b / bs
 
@@ -138,19 +138,19 @@ def phase1_fit_alpha(out_dir):
         popt, _ = curve_fit(alpha_func, bs_arr, alpha_arr,
                             p0=[1.2e-6, 1e-4], maxfev=10000)
         a_fit, b_fit = popt
-        print(f"\n  拟合 α(BS) = {a_fit:.4e} + {b_fit:.4e}/BS")
-        print(f"  验证（BS=80）: α(80) = {alpha_func(80, *popt):.4e}  (实测: {alpha_by_bs.get(80,'N/A')})")
+        print(f"\n Fit α(BS) = {a_fit:.4e} + {b_fit:.4e}/BS")
+        print(f" validation (BS=80): α(80) = {alpha_func(80, *popt):.4e} (measured: {alpha_by_bs.get(80,'N/A')})")
     except Exception as e:
-        print(f"  curve_fit 失败: {e}")
+        print(f" curve_fit failed: {e}")
         a_fit, b_fit = ALPHA_POST_PAPER, 0.0
 
-    # 保存参数
+    # Save parameters
     fit_result = dict(a=a_fit, b=b_fit, alpha_paper=ALPHA_POST_PAPER)
     pd.DataFrame([fit_result]).to_csv(os.path.join(out_dir, "phase1_alpha_fit.csv"), index=False)
     pd.DataFrame([{"BS": b, "alpha": alpha_by_bs[b]} for b in sorted(alpha_by_bs)]).to_csv(
         os.path.join(out_dir, "phase1_alpha_by_bs.csv"), index=False)
 
-    # 绘图
+    # Plotting
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.scatter(bs_arr, alpha_arr * 1e6, color='#69a8d8', s=80, edgecolors='black',
                linewidth=0.5, zorder=3, label='measured α(BS)')
@@ -168,16 +168,16 @@ def phase1_fit_alpha(out_dir):
     plt.savefig(os.path.join(out_dir, "phase1_alpha_bs.png"), dpi=200)
     plt.close()
 
-    print(f"  图保存到 {out_dir}/phase1_alpha_bs.png")
+    print(f" Figure saved to {out_dir}/phase1_alpha_bs.png")
     return a_fit, b_fit, alpha_by_bs
 
 
-# ==================== Phase 2: 拟合 β(BS, IF) ====================
+# ==================== Phase 2: Fit β(BS, IF) ====================
 
 def phase2_fit_beta(a_fit, b_fit, out_dir):
     """
-    对几个 BS 值，扫 IF=[0..20]，用 Phase 1 拟合的 α(BS) 归一化后拟合 β
-    观察 β 是否随 BS 变化
+    For several BS values, sweep IF=[0..20], normalize with alpha(BS) from Phase 1, then fit beta
+    Observe whether beta changes with BS
     """
     BS_LIST  = [60, 80, 100, 120, 160]
     IF_LIST  = [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20]
@@ -187,14 +187,14 @@ def phase2_fit_beta(a_fit, b_fit, out_dir):
         return a_fit + b_fit / bs
 
     rows = []
-    print(f"\n{'='*60}\nPhase 2: 扫 (BS, IF)，固定 L_sum={L_SUM}\n{'='*60}")
+    print(f"\n{'='*60}\nPhase 2: sweep (BS, IF), fix L_sum={L_SUM}\n{'='*60}")
     for bs in BS_LIST:
         alpha_bs = alpha_func(bs)
         for IF in IF_LIST:
             seq_lens = make_seq_lens_from_IF(bs, L_SUM, IF)
             actual_IF = (seq_lens.max().item() / seq_lens.float().mean().item()) - 1
             lat = run_decode_kernel(bs, seq_lens)
-            normalized = lat / (alpha_bs * L_SUM)  # = 1 + β * IF（如果公式对的话）
+            normalized = lat / (alpha_bs * L_SUM) # = 1 + β * IF(if the formula is correct)
             rows.append(dict(BS=bs, target_IF=IF, actual_IF=actual_IF,
                              L_sum=L_SUM, Latency=lat, normalized=normalized))
             print(f"  BS={bs:>3}, IF={IF:>2} (actual={actual_IF:.2f}), "
@@ -203,8 +203,8 @@ def phase2_fit_beta(a_fit, b_fit, out_dir):
     df = pd.DataFrame(rows)
     df.to_csv(os.path.join(out_dir, "phase2_raw.csv"), index=False)
 
-    # 对每个 BS 拟合 β：norm = 1 + β * IF（IF=0点强制通过1）
-    print(f"\n  --- β(BS) 拟合结果 ---")
+    # Fit beta for each BS:norm = 1 + β * IF(IF=0 point forced through 1)
+    print(f"\n --- β(BS) fit results ---")
     print(f"  {'BS':>4} | {'β_fitted':>10} | {'vs paper':>10} | R²")
     beta_by_bs = {}
     for bs in BS_LIST:
@@ -223,7 +223,7 @@ def phase2_fit_beta(a_fit, b_fit, out_dir):
     pd.DataFrame([{"BS": b, "beta": beta_by_bs[b]} for b in sorted(beta_by_bs)]).to_csv(
         os.path.join(out_dir, "phase2_beta_by_bs.csv"), index=False)
 
-    # 绘图 1：norm vs IF（各 BS 一条线）
+    # Plotting 1:norm vs IF(one line per BS)
     fig, ax = plt.subplots(figsize=(8, 5))
     colors = ['#69a8d8', '#ea8279', '#289c8e', '#f0a500', '#9b59b6']
     IF_grid = np.linspace(0, 20, 100)
@@ -233,7 +233,7 @@ def phase2_fit_beta(a_fit, b_fit, out_dir):
                    edgecolors='black', linewidth=0.3, label=f'BS={bs}')
         beta = beta_by_bs[bs]
         ax.plot(IF_grid, 1 + beta * IF_grid, color=c, linestyle='-', linewidth=1.5)
-    # 参考：paper 参数
+    # Reference:paper Parameter
     ax.plot(IF_grid, 1 + BETA_PAPER * IF_grid, 'k--', linewidth=1.5, label='paper β=0.1234')
     ax.set_xlabel("IF")
     ax.set_ylabel("T / (α(BS) × L_sum)")
@@ -244,7 +244,7 @@ def phase2_fit_beta(a_fit, b_fit, out_dir):
     plt.savefig(os.path.join(out_dir, "phase2_beta_by_bs.png"), dpi=200)
     plt.close()
 
-    # 绘图 2：β vs BS
+    # Plotting 2:β vs BS
     bs_arr  = np.array(sorted(beta_by_bs.keys()), dtype=float)
     beta_arr = np.array([beta_by_bs[b] for b in bs_arr])
     fig, ax = plt.subplots(figsize=(6, 4))
@@ -261,28 +261,28 @@ def phase2_fit_beta(a_fit, b_fit, out_dir):
     plt.savefig(os.path.join(out_dir, "phase2_beta_trend.png"), dpi=200)
     plt.close()
 
-    print(f"  图保存到 {out_dir}/phase2_*.png")
+    print(f" Figure saved to {out_dir}/phase2_*.png")
     return beta_by_bs
 
 
-# ==================== Phase 3: 用新参数验证 MAPE ====================
+# ==================== Phase 3: validate MAPE with new parameters ====================
 
 def phase3_validate(a_fit, b_fit, beta_by_bs, out_dir):
     """
-    用随机采样对比旧参数 vs 新 α(BS) 参数的 MAPE
+    Use random sampling to compare MAPE of old parameters vs new alpha(BS) parameters
     """
     np.random.seed(42)
 
     BS_LIST = list(beta_by_bs.keys())
     beta_arr = np.array([beta_by_bs[b] for b in BS_LIST])
-    beta_mean = float(np.mean(beta_arr))  # 如果 β 与 BS 无关，用均值
+    beta_mean = float(np.mean(beta_arr)) # If beta is independent of BS, use the mean value
 
     def alpha_func(bs):
         return a_fit + b_fit / bs
 
     rows = []
     N = 120
-    print(f"\n{'='*60}\nPhase 3: 随机采样验证 (n={N})\n{'='*60}")
+    print(f"\n{'='*60}\nPhase 3: random samplingvalidation (n={N})\n{'='*60}")
     for i in range(N):
         bs = int(np.random.choice([52, 60, 70, 80, 90, 100, 110, 120, 140, 160]))
         L_sum = int(np.random.randint(40_000, 150_001))
@@ -312,24 +312,24 @@ def phase3_validate(a_fit, b_fit, beta_by_bs, out_dir):
     def mape(actual, pred):
         return np.mean(np.abs((actual - pred) / actual)) * 100
 
-    print(f"\n  --- Phase 3 MAPE 对比 ---")
+    print(f"\n --- Phase 3 MAPE comparison ---")
     configs = [
-        ("T_pred_paper",        "旧论文参数（无 cap）"),
-        ("T_pred_paper_capped", f"旧论文参数（IF cap={IF_CAP}）"),
-        ("T_pred_new",          f"新 α(BS) + β_mean={beta_mean:.4f}（IF cap={IF_CAP}）"),
+        ("T_pred_paper",    "old paper parameters(no cap)"),
+        ("T_pred_paper_capped", f"old paper parameters(IF cap={IF_CAP})"),
+        ("T_pred_new",     f"new alpha(BS) + β_mean={beta_mean:.4f}(IF cap={IF_CAP})"),
     ]
     for col, label in configs:
         m = mape(df["T_actual"], df[col])
         print(f"  {label:45s}: MAPE = {m:.2f}%")
 
-    # 残差诊断（新参数）
+    # Residual diagnostics(new parameters)
     res = df["T_actual"].values - df["T_pred_new"].values
-    print(f"\n  新参数残差相关性:")
-    print(f"    与 IF  : {np.corrcoef(res, df['actual_IF'])[0,1]:+.3f}")
-    print(f"    与 L_sum: {np.corrcoef(res, df['L_sum'])[0,1]:+.3f}")
-    print(f"    与 BS  : {np.corrcoef(res, df['BS'])[0,1]:+.3f}")
+    print(f"\n New-parameter residual correlations:")
+    print(f"  and IF : {np.corrcoef(res, df['actual_IF'])[0,1]:+.3f}")
+    print(f"  and L_sum: {np.corrcoef(res, df['L_sum'])[0,1]:+.3f}")
+    print(f"  and BS : {np.corrcoef(res, df['BS'])[0,1]:+.3f}")
 
-    # 绘图
+    # Plotting
     fig, axes = plt.subplots(1, 3, figsize=(14, 5))
     for ax, (col, label) in zip(axes, configs):
         m = mape(df["T_actual"], df[col])
@@ -346,7 +346,7 @@ def phase3_validate(a_fit, b_fit, beta_by_bs, out_dir):
     plt.tight_layout()
     plt.savefig(os.path.join(out_dir, "phase3_mape.png"), dpi=200, bbox_inches="tight")
     plt.close()
-    print(f"  图保存到 {out_dir}/phase3_mape.png")
+    print(f" Figure saved to {out_dir}/phase3_mape.png")
 
 
 # ==================== Main ====================
@@ -362,10 +362,10 @@ if __name__ == "__main__":
     if args.exp in ("1", "all"):
         a_fit, b_fit, alpha_by_bs = phase1_fit_alpha(args.out_dir)
     else:
-        # 从已有结果加载
+        # Load from existing results
         p = pd.read_csv(os.path.join(args.out_dir, "phase1_alpha_fit.csv"))
         a_fit, b_fit = float(p["a"]), float(p["b"])
-        print(f"加载 Phase 1 结果: α(BS) = {a_fit:.4e} + {b_fit:.4e}/BS")
+        print(f"Load Phase 1 results: α(BS) = {a_fit:.4e} + {b_fit:.4e}/BS")
         alpha_by_bs = {}
 
     if args.exp in ("2", "all"):
@@ -373,7 +373,7 @@ if __name__ == "__main__":
     else:
         p = pd.read_csv(os.path.join(args.out_dir, "phase2_beta_by_bs.csv"))
         beta_by_bs = dict(zip(p["BS"].astype(int), p["beta"]))
-        print(f"加载 Phase 2 结果: β_by_BS = {beta_by_bs}")
+        print(f"Load Phase 2 results: β_by_BS = {beta_by_bs}")
 
     if args.exp in ("3", "all"):
         phase3_validate(a_fit, b_fit, beta_by_bs, args.out_dir)

@@ -42,7 +42,7 @@ func main() {
 			},
 			{
 				Role:    "user",
-				Content: "写一首歌关于夏天",
+				Content: "Write a song about summer",
 			},
 		},
 		Stream:              false,

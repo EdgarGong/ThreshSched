@@ -10,20 +10,20 @@ from matplotlib.lines import Line2D
 import matplotlib.font_manager as fm
 # fm.fontManager.addfont()   # Font loading code here, if needed
 # fm.fontManager.addfont()
-# 字体常量
-FONT_SIMSUN = 'SimSun'      # 宋体（用于中文）
-FONT_TIMES = 'Times New Roman'  # Times（用于英文/数学）
+# Font constants
+FONT_SIMSUN = 'SimSun'   # SimSun (for CJK text)
+FONT_TIMES = 'Times New Roman' # Times (for English/math)
 
 
 
-# --- 全局配置 ---
+# --- Global configuration ---
 PAGE_BLOCK_SIZE = 16
 NUM_KV_HEADS = 4
 NUM_QO_HEADS = 32
 HEAD_DIM = 128
 DTYPE = torch.bfloat16
 
-# 设置学术作图风格
+# Set academic plotting style
 def set_academic_style():
     sns.set_theme(style="whitegrid")
     plt.rcParams.update({
@@ -54,7 +54,7 @@ def run_decode_kernel(batch_size, seq_lens_tensor):
         num_blocks, 2, PAGE_BLOCK_SIZE, NUM_KV_HEADS, HEAD_DIM, device="cuda:0"
     ).to(DTYPE)
     workspace_buffer = torch.empty(256 * 1024 * 1024, dtype=torch.uint8, device="cuda:0")
-    
+
     wrapper = flashinfer.BatchDecodeWithPagedKVCacheWrapper(
         workspace_buffer, kv_layout="NHD", use_tensor_cores=True
     )
@@ -69,10 +69,10 @@ def run_decode_kernel(batch_size, seq_lens_tensor):
     return np.median(measurements)
 
 def run_experiment_1():
-    # 参数配置 - Qwen3_30B_A3B: 32 QO heads, 4 KV heads
+    # parameter configuration - Qwen3_30B_A3B: 32 QO heads, 4 KV heads
     batch_sizes = [20, 30, 40]
     total_tokens_list = [i * 1000 for i in range(1, 200, 5)]
-    NUM_ROUNDS = 5  # 多跑5轮
+    NUM_ROUNDS = 5 # Run 5 rounds
 
     results = []
     print(f"Scanning range: {min(total_tokens_list)} - {max(total_tokens_list)} tokens")
@@ -100,7 +100,7 @@ def run_experiment_1():
 
     df = pd.DataFrame(results)
 
-    # --- 保存所有数据到 CSV ---
+    # --- Save all data to CSV ---
     csv_filename = "Lab2_qwen3_30b_a3b_all.csv"
     df.to_csv(csv_filename, index=False)
     print(f"\nAll data saved to {csv_filename}")
@@ -109,20 +109,20 @@ def run_experiment_1():
 
 
 def select_best_round(df):
-    """选择三条线最接近的一轮"""
+    """Select the round where the three lines are closest"""
     rounds = df['Round'].unique()
     best_round = 0
     best_score = float('inf')
 
     for r in rounds:
         round_df = df[df['Round'] == r]
-        # 计算三条线之间的总距离差异
+        # Compute total distance difference among the three lines
         total_diff = 0
         for tokens in round_df['Total Tokens'].unique():
             subset = round_df[round_df['Total Tokens'] == tokens]
-            if len(subset) == 3:  # 确保20, 30, 40都有数据
+            if len(subset) == 3: # Ensure 20, 30, and 40 all have data
                 latencies = subset.sort_values('Batch Size')['Latency'].values
-                # 计算相邻batch size之间的差异
+                # Compute differences between adjacent batch sizes
                 total_diff += abs(latencies[1] - latencies[0]) + abs(latencies[2] - latencies[1])
 
         if total_diff < best_score:
@@ -133,7 +133,7 @@ def select_best_round(df):
     return df[df['Round'] == best_round].drop(columns=['Round'])
 
 
-# --- 修改后的绘图函数 ---
+# --- Updated plotting function ---
 def plot_academic_results(df):
     set_academic_style()
 
@@ -144,7 +144,7 @@ def plot_academic_results(df):
     marker_sizes = {'o': 10, 's': 10, '^': 10}
     unique_bs = sorted(df['Batch Size'].unique())
 
-    # --- 绘制曲线 ---
+    # --- Plot curves ---
     for bs in unique_bs:
         c = palette.get(bs, 'black')
         m = markers.get(bs, 'o')
@@ -153,15 +153,15 @@ def plot_academic_results(df):
 
         ax.plot(subset_u['Total Tokens'], subset_u['Latency'],
                 color=c, marker=m, linestyle='-', linewidth=2.0, alpha=0.9,
-                markevery=2, markersize=ms, label=f'并发数={bs}')
+                markevery=2, markersize=ms, label=f'Concurrency={bs}')
 
-    # --- 设置坐标轴 ---
-    ax.set_xlabel("总序列长度", fontfamily=FONT_SIMSUN, fontsize=20)
-    ax.set_ylabel("注意力操作耗时(ms)", fontfamily=FONT_SIMSUN, fontsize=20)
+    # --- Set axes ---
+    ax.set_xlabel("Total sequence length", fontfamily=FONT_SIMSUN, fontsize=20)
+    ax.set_ylabel("Attention operation time (ms)", fontfamily=FONT_SIMSUN, fontsize=20)
     ax.xaxis.set_major_formatter(ticker.FuncFormatter(lambda x, pos: f'{int(x/1000)}k'))
     ax.set_ylim(0, 0.5)
 
-    # 图例
+    # Legend
     ax.legend(loc='upper left', frameon=True, fancybox=False, edgecolor='black',
               fontsize=16, prop={'family': FONT_SIMSUN})
 
@@ -171,7 +171,7 @@ def plot_academic_results(df):
     plt.savefig('Lab2_qwen3_30b_a3b.svg', bbox_inches='tight')
     print("Plot saved as Lab2_qwen3_30b_a3b.png")
 
-    
+
 if __name__ == "__main__":
     df_all = run_experiment_1()
     df_best = select_best_round(df_all)

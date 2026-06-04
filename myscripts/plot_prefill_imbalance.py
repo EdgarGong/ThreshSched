@@ -31,7 +31,7 @@ def rolling_nanmean(values, window):
             out[i] = np.nanmean(chunk)
     return out
 
-# ── 加载各 rank 的 BatchPrefillWithPagedKVCache kernel 事件 ──
+# ── Load each rank's BatchPrefillWithPagedKVCache kernel events ──
 rank_events = []
 for i, f in enumerate(FILES):
     with gzip.open(f) as fp:
@@ -49,24 +49,24 @@ for i, f in enumerate(FILES):
 n = min(len(r) for r in rank_events)
 print(f"Using {n} matched iterations")
 
-# ── 提取每次迭代各 rank 的 duration (us) ──
+# ── Extract each rank's duration (us) ──
 durs = np.array([[rank_events[r][i]["dur"] for r in range(4)] for i in range(n)])
 # durs shape: (n_iters, 4)
 
-# ── 不均衡度指标：(max - min) / mean ──
+# ── Imbalance metric:(max - min) / mean ──
 d_max = durs.max(axis=1)
 d_min = durs.min(axis=1)
 d_mean = durs.mean(axis=1)
-raw_imbalance = (d_max - d_min) / d_mean  # 归一化范围
+raw_imbalance = (d_max - d_min) / d_mean # normalized range
 
-# 过滤 idle / padded cuda graph replay。注意这里不删除行，只把对应
-# imbalance 置为 NaN，从而保留原始横坐标和后续 iteration 编号。
+# Filter idle / padded cuda graph replay. Note: do not delete rows here; only set corresponding
+# set imbalance to NaN, preserving original x-coordinates and later iteration numbers.
 short_attention_mask = (durs < SHORT_ATTENTION_US).any(axis=1)
 valid_mask = ~short_attention_mask
 imbalance = raw_imbalance.astype(float)
 imbalance[short_attention_mask] = np.nan
 
-# 用 DP-0 的时间戳作为时间轴（ms，从0开始）
+# Use DP-0 timestamps as the time axis (ms, starting from 0)
 t0 = rank_events[0][0]["ts"]
 timestamps_ms = np.array([rank_events[0][i]["ts"] - t0 for i in range(n)]) / 1e3
 
@@ -85,10 +85,10 @@ if valid_imbalance.size:
 else:
     print("  No valid iterations after filtering.")
 
-# ── 绘图 ──
+# ── Plotting ──
 fig, axes = plt.subplots(2, 1, figsize=(12, 7), sharex=True)
 
-# 上图：各 rank 的 duration
+# Top plot: duration for each rank
 ax1 = axes[0]
 colors = ["#4c72b0", "#dd8452", "#55a868", "#c44e52"]
 for r in range(4):
@@ -100,9 +100,9 @@ ax1.grid(axis="y", color="lightgray", linewidth=0.5)
 ax1.spines["top"].set_visible(False)
 ax1.spines["right"].set_visible(False)
 
-# 下图：不均衡度
+# Bottom plot:imbalance
 ax2 = axes[1]
-# 平滑曲线（滑动窗口）
+# Smoothed curve (sliding window)
 window = SMOOTH_WINDOW
 smooth = rolling_nanmean(imbalance, window)
 

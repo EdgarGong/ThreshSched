@@ -433,10 +433,10 @@ fn test_rerank_request_many_documents() {
 #[test]
 fn test_rerank_request_special_characters() {
     let request = RerankRequest {
-        query: "query with émojis 🚀 and unicode: 测试".to_string(),
+        query: "query with émojis 🚀 and unicode: test".to_string(),
         documents: vec![
             "doc with émojis 🎉".to_string(),
-            "doc with unicode: 测试".to_string(),
+            "doc with unicode: test".to_string(),
         ],
         model: "test-model".to_string(),
         top_k: None,

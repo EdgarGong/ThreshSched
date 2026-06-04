@@ -1708,8 +1708,8 @@ class GetLoadReqOutput(BaseReq):
     ts_tic: float
     active_reqs: int = 0
     active_tokens: int = 0
-    max_seq_len: int = 0  # 本 rank 最长请求长度
-    padded_bs: int = -1  # padding 后的 batch size，-1 表示未启用 cuda graph
+    max_seq_len: int = 0 # Longest request length on this rank
+    padded_bs: int = -1 # Batch size after padding; -1 means cuda graph is disabled
     long_req_count: int = 0
     long_seq_sum: int = 0
 

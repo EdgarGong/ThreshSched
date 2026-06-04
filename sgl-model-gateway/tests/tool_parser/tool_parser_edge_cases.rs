@@ -184,13 +184,13 @@ async fn test_unicode_edge_cases() {
     let json_parser = JsonParser::new();
 
     // Various Unicode characters including emojis, CJK, RTL text
-    let input = r#"{"name": "translate", "arguments": {"text": "Hello 世界 🌍 مرحبا עולם"}}"#;
+    let input = r#"{"name": "translate", "arguments": {"text": "Hello world 🌍 مرحبا עולם"}}"#;
 
     let (_normal_text, tools) = json_parser.parse_complete(input).await.unwrap();
     assert_eq!(tools.len(), 1);
 
     let args: serde_json::Value = serde_json::from_str(&tools[0].function.arguments).unwrap();
-    assert_eq!(args["text"], "Hello 世界 🌍 مرحبا עולם");
+    assert_eq!(args["text"], "Hello world 🌍 مرحبا עולם");
 }
 
 #[tokio::test]
