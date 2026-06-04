@@ -136,7 +136,7 @@ ax2.spines["right"].set_visible(False)
 fig.suptitle("BatchPrefillWithPagedKVCache — DP Imbalance over Time", fontsize=12)
 plt.tight_layout()
 
-out = Path("/home/gpy/sglang058/sglang/myscripts")
+out = Path("/Your_Work_Path/myscripts")
 plt.savefig(out / "prefill_imbalance.png", dpi=200, bbox_inches="tight")
 plt.savefig(out / "prefill_imbalance.pdf", bbox_inches="tight")
 print(f"\nSaved to {out}/prefill_imbalance.png")

@@ -8,8 +8,8 @@ import matplotlib.ticker as ticker
 import seaborn as sns
 import matplotlib.font_manager as fm
 import os
-fm.fontManager.addfont('/home/zwx/fonts/simsun.ttc')
-fm.fontManager.addfont('/home/zwx/fonts/times.ttf')
+# fm.fontManager.addfont()   # Font loading code here, if needed
+# fm.fontManager.addfont()
 # 字体常量
 FONT_SIMSUN = 'SimSun'      # 宋体（用于中文）
 FONT_TIMES = 'Times New Roman'  # Times（用于英文/数学)

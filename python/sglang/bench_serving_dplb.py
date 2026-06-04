@@ -2188,8 +2188,8 @@ def sample_random_requests_long_tail_output(
 #     # 绘制 output_lens 分布图
     
 #     import matplotlib.font_manager as fm
-#     fm.fontManager.addfont('/home/zwx/fonts/simsun.ttc')
-#     fm.fontManager.addfont('/home/zwx/fonts/times.ttf')
+#     fm.fontManager.addfont()   # Font loading code here, if needed
+#     fm.fontManager.addfont()
 #     FONT_SIMSUN = 'SimSun'      # 宋体（用于中文）
 #     FONT_TIMES = 'Times New Roman'  # Times（用于英文/数学）
 

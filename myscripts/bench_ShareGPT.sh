@@ -3,7 +3,7 @@
 python3 -m sglang.bench_serving_dplb \
     --backend sglang \
     --dataset-name sharegpt \
-    --dataset-path /ssd/gpy/datasets/sharegpt/ShareGPT_V3_unfiltered_cleaned_split.json \
+    --dataset-path /Your_Path_To/ShareGPT_V3_unfiltered_cleaned_split.json \
     --num-prompts 99999 \
     --request-rate 45 \
     --random-input-len 256 \

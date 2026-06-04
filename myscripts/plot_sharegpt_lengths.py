@@ -6,7 +6,7 @@ import matplotlib.ticker as ticker
 from pathlib import Path
 
 # 加载数据
-json_file = Path("/ssd/gpy/datasets/sharegpt/ShareGPT_V3_unfiltered_cleaned_split.json")
+json_file = Path("/Your_Path_To/ShareGPT_V3_unfiltered_cleaned_split.json")
 print(f"Loading data from {json_file}...")
 
 with open(json_file, 'r') as f:
@@ -65,7 +65,7 @@ ax.spines["right"].set_visible(False)
 plt.tight_layout()
 
 # 保存图片
-output_dir = Path("/home/gpy/sglang058/sglang/myscripts")
+output_dir = Path("/Your_Work_Path/myscripts")
 plt.savefig(output_dir / "sharegpt_lengths.png", dpi=200, bbox_inches="tight")
 plt.savefig(output_dir / "sharegpt_lengths.pdf", bbox_inches="tight")
 print(f"\nSaved to:")

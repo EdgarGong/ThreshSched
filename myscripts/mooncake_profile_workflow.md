@@ -39,25 +39,25 @@ TRACE_FILE="${1:-conversation_trace_max_30000_x10.jsonl}"
 使用带时间戳的新目录，避免覆盖旧结果。
 
 ```bash
-cd /ssd/lxy/ThreshDPLB
+cd /Your_Work_Path/
 
 RUN_NAME=mooncake/total_requests_alltraces_$(date +%Y%m%d_%H%M%S)
 
-PATH=/ssd/lxy/miniconda3/envs/sgl/bin:$PATH \
+PATH=/Your_Work_Path/miniconda3/envs/sgl/bin:$PATH \
 zsh myscripts/fake_decode.sh "$RUN_NAME" total_requests
 ```
 
 如果要跑 `total_tokens`，只需要修改最后一个 method 参数：
 
 ```bash
-PATH=/ssd/lxy/miniconda3/envs/sgl/bin:$PATH \
+PATH=/Your_Work_Path/miniconda3/envs/sgl/bin:$PATH \
 zsh myscripts/fake_decode.sh "$RUN_NAME" total_tokens
 ```
 
 `fake_decode.sh` 会把当前实验目录写入：
 
 ```bash
-/ssd/lxy/ThreshDPLB/tmp/.latest_run_dir
+/Your_Work_Path/tmp/.latest_run_dir
 ```
 
 等待 `server.log` 中出现：
@@ -73,14 +73,14 @@ The server is fired up and ready to roll!
 server ready 后，启动 profiling：
 
 ```bash
-PATH=/ssd/lxy/miniconda3/envs/sgl/bin:$PATH \
+PATH=/Your_Work_Path/miniconda3/envs/sgl/bin:$PATH \
 zsh myscripts/pytorch_trace.sh
 ```
 
 然后启动 Mooncake benchmark：
 
 ```bash
-PATH=/ssd/lxy/miniconda3/envs/sgl/bin:$PATH \
+PATH=/Your_Work_Path/miniconda3/envs/sgl/bin:$PATH \
 HOST=127.0.0.1 \
 zsh myscripts/bench_mooncake.sh
 ```
@@ -92,7 +92,7 @@ benchmark 不需要自然跑完。profiling trace 完整导出并成功画图后
 令 `DIR` 指向本次实验目录：
 
 ```bash
-DIR=/ssd/lxy/ThreshDPLB/tmp/20260515/mooncake/your_run_dir
+DIR=/Your_Work_Path/tmp/20260515/mooncake/your_run_dir
 LOG="$DIR/server.log"
 ```
 
@@ -123,7 +123,7 @@ done
 运行标准解析脚本：
 
 ```bash
-PATH=/ssd/lxy/miniconda3/envs/sgl/bin:$PATH \
+PATH=/Your_Work_Path/miniconda3/envs/sgl/bin:$PATH \
 python3 myscripts/plot_batchprefill_dp_imbalance.py \
   --trace-dir "$DIR"
 ```

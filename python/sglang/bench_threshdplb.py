@@ -671,7 +671,7 @@ def get_dataset(args, tokenizer, model_id=None):
             random_sample=True,
             return_text=not tokenize_prompt,
             plot_distribution=getattr(args, "plot_distribution", False),
-            plot_path=getattr(args, "plot_path", "/home/zwx/workspace/dplb/lab_obs/mixed_long_tail_distribution.png"),
+            plot_path=getattr(args, "plot_path", "/Your_Path_Yo/mixed_long_tail_distribution.png"),
         )
     elif args.dataset_name.startswith("random"):
         input_requests = sample_random_requests(

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-TRACE_DIR="${MOONCAKE_TRACE_DIR:-/ssd/lxy/datasets/mooncake/FAST25-release/traces}"
+TRACE_DIR="${MOONCAKE_TRACE_DIR:-/Your_Path_To/mooncake/FAST25-release/traces}"
 TRACE_FILE="${1:-conversation_trace_x10_half.jsonl}"
 NUM_PROMPTS="${NUM_PROMPTS:-99999}"
 HOST="${HOST:-127.0.0.1}"

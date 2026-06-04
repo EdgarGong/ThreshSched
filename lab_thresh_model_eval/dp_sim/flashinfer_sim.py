@@ -25,17 +25,14 @@ def _load_font(font_paths, fallback_name):
 # 字体常量
 FONT_SIMSUN = _load_font(
     [
-        "/home/gpy/Huawei/Huawei-KVcache/ppt/wqy-microhei-lite.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/home/zwx/fonts/simsun.ttc",
     ],
     "DejaVu Sans",
 )
 FONT_TIMES = _load_font(
     [
         "/usr/share/fonts/truetype/msttcorefonts/Times_New_Roman.ttf",
-        "/home/zwx/fonts/times.ttf",
     ],
     "Times New Roman",
 )

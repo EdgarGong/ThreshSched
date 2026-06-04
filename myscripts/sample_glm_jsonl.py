@@ -9,10 +9,10 @@ from pathlib import Path
 
 
 DEFAULT_INPUT = Path(
-    "/ssd/gpy/datasets/GLM-5.1-Reasoning-1M-Cleaned/main.jsonl"
+    "/Your_Path_To/GLM-5.1-Reasoning-1M-Cleaned/main.jsonl"
 )
 DEFAULT_OUTPUT = Path(
-    "/ssd/gpy/datasets/GLM-5.1-Reasoning-1M-Cleaned/sample_50000.jsonl"
+    "/Your_Path_To/GLM-5.1-Reasoning-1M-Cleaned/sample_50000.jsonl"
 )
 
 
