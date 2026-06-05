@@ -42,6 +42,79 @@ class TestPrepareServerArgs(CustomTestCase):
         self.assertEqual(server_args.attention_seq_lens_log_interval, 25)
         self.assertEqual(server_args.attention_seq_lens_log_file, "/tmp/seq_lens.log")
 
+    def test_dp_lookahead_window_args(self):
+        server_args = prepare_server_args(
+            [
+                "--model-path",
+                "dummy",
+                "--enable-dp-lookahead-window",
+                "--dp-lookahead-window-min-size",
+                "2",
+                "--dp-lookahead-window-max-size",
+                "12",
+                "--dp-lookahead-window-ewma-alpha",
+                "0.2",
+                "--dp-lookahead-window-gamma",
+                "0.05",
+                "--dp-lookahead-window-wait-budget",
+                "0.05",
+            ]
+        )
+
+        self.assertTrue(server_args.enable_dp_lookahead_window)
+        self.assertEqual(server_args.dp_lookahead_window_min_size, 2)
+        self.assertEqual(server_args.dp_lookahead_window_max_size, 12)
+        self.assertEqual(server_args.dp_lookahead_window_ewma_alpha, 0.2)
+        self.assertEqual(server_args.dp_lookahead_window_gamma, 0.05)
+        self.assertEqual(server_args.dp_lookahead_window_wait_budget, 0.05)
+
+    def test_short_parallel_args_with_dp_lookahead_window_args(self):
+        server_args = prepare_server_args(
+            [
+                "--model-path",
+                "dummy",
+                "--dp",
+                "4",
+                "--ep",
+                "4",
+                "--tp",
+                "4",
+                "--enable-dp-lookahead-window",
+                "--dp-lookahead-window-min-size",
+                "1",
+            ]
+        )
+
+        self.assertEqual(server_args.dp_size, 4)
+        self.assertEqual(server_args.ep_size, 4)
+        self.assertEqual(server_args.tp_size, 4)
+        self.assertTrue(server_args.enable_dp_lookahead_window)
+
+    def test_dp_lookahead_window_invalid_args(self):
+        with self.assertRaisesRegex(ValueError, "max-size"):
+            prepare_server_args(
+                [
+                    "--model-path",
+                    "dummy",
+                    "--dp-lookahead-window-min-size",
+                    "4",
+                    "--dp-lookahead-window-max-size",
+                    "2",
+                ]
+            )
+
+        with self.assertRaisesRegex(ValueError, "wait-budget"):
+            prepare_server_args(
+                [
+                    "--model-path",
+                    "dummy",
+                    "--dp-lookahead-window-gamma",
+                    "0.06",
+                    "--dp-lookahead-window-wait-budget",
+                    "0.05",
+                ]
+            )
+
 
 class TestLoadBalanceMethod(unittest.TestCase):
     def test_non_pd_defaults_to_round_robin(self):

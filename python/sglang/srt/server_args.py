@@ -405,6 +405,12 @@ class ServerArgs:
     # Data parallelism
     dp_size: int = 1
     load_balance_method: str = "auto"
+    enable_dp_lookahead_window: bool = False
+    dp_lookahead_window_min_size: int = 1
+    dp_lookahead_window_max_size: Optional[int] = None
+    dp_lookahead_window_ewma_alpha: float = 0.2
+    dp_lookahead_window_gamma: float = 0.05
+    dp_lookahead_window_wait_budget: float = 0.05
 
     # Multi-node distributed serving
     dist_init_addr: Optional[str] = None
@@ -686,6 +692,7 @@ class ServerArgs:
 
         # Normalize load balancing defaults early (before dummy-model short-circuit).
         self._handle_load_balance_method()
+        self._handle_dp_lookahead_window_params()
 
         if self.model_path.lower() in ["none", "dummy"]:
             # Skip for dummy models
@@ -800,6 +807,32 @@ class ServerArgs:
                 "Falling back to 'follow_bootstrap_room' for backward compatibility."
             )
             self.load_balance_method = "follow_bootstrap_room"
+
+    def _handle_dp_lookahead_window_params(self):
+        if self.dp_lookahead_window_min_size < 1:
+            raise ValueError("--dp-lookahead-window-min-size must be >= 1.")
+        if (
+            self.dp_lookahead_window_max_size is not None
+            and self.dp_lookahead_window_max_size
+            < self.dp_lookahead_window_min_size
+        ):
+            raise ValueError(
+                "--dp-lookahead-window-max-size must be >= "
+                "--dp-lookahead-window-min-size."
+            )
+        if not (0.0 < self.dp_lookahead_window_ewma_alpha <= 1.0):
+            raise ValueError(
+                "--dp-lookahead-window-ewma-alpha must be in the range (0, 1]."
+            )
+        if self.dp_lookahead_window_gamma < 0.0:
+            raise ValueError("--dp-lookahead-window-gamma must be >= 0.")
+        if self.dp_lookahead_window_wait_budget <= 0.0:
+            raise ValueError("--dp-lookahead-window-wait-budget must be > 0.")
+        if self.dp_lookahead_window_gamma > self.dp_lookahead_window_wait_budget:
+            raise ValueError(
+                "--dp-lookahead-window-gamma must be <= "
+                "--dp-lookahead-window-wait-budget."
+            )
 
     def _handle_deprecated_args(self):
         # Handle deprecated tool call parsers
@@ -3005,6 +3038,7 @@ class ServerArgs:
         parser.add_argument(
             "--tensor-parallel-size",
             "--tp-size",
+            "--tp",
             type=int,
             default=ServerArgs.tp_size,
             help="The tensor parallelism size.",
@@ -3405,6 +3439,7 @@ class ServerArgs:
         parser.add_argument(
             "--data-parallel-size",
             "--dp-size",
+            "--dp",
             type=int,
             default=ServerArgs.dp_size,
             help="The data parallelism size.",
@@ -3425,6 +3460,56 @@ class ServerArgs:
                 "sbs",
                 "graham_lb",
             ],
+        )
+        parser.add_argument(
+            "--enable-dp-lookahead-window",
+            action="store_true",
+            default=ServerArgs.enable_dp_lookahead_window,
+            help=(
+                "Enable adaptive lookahead-window dispatch in the data parallel "
+                "controller. Inference requests currently available in the "
+                "controller queue are collected, sorted by input length, and "
+                "dispatched with a projected DP state."
+            ),
+        )
+        parser.add_argument(
+            "--dp-lookahead-window-min-size",
+            type=int,
+            default=ServerArgs.dp_lookahead_window_min_size,
+            help="Minimum adaptive DP lookahead window size.",
+        )
+        parser.add_argument(
+            "--dp-lookahead-window-max-size",
+            type=int,
+            default=ServerArgs.dp_lookahead_window_max_size,
+            help=(
+                "Maximum adaptive DP lookahead window size. If unset, the DP "
+                "controller uses 3 * dp_size."
+            ),
+        )
+        parser.add_argument(
+            "--dp-lookahead-window-ewma-alpha",
+            type=float,
+            default=ServerArgs.dp_lookahead_window_ewma_alpha,
+            help="EWMA coefficient for the observed DP request arrival rate.",
+        )
+        parser.add_argument(
+            "--dp-lookahead-window-gamma",
+            type=float,
+            default=ServerArgs.dp_lookahead_window_gamma,
+            help=(
+                "Scale factor from EWMA arrival rate to adaptive lookahead "
+                "window size."
+            ),
+        )
+        parser.add_argument(
+            "--dp-lookahead-window-wait-budget",
+            type=float,
+            default=ServerArgs.dp_lookahead_window_wait_budget,
+            help=(
+                "Upper budget in seconds for lookahead-window collection "
+                "waiting. The gamma parameter must not exceed this budget."
+            ),
         )
         parser.add_argument(
             "--prefill-round-robin-balance",

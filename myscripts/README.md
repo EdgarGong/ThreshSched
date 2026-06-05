@@ -30,6 +30,10 @@ zsh myscripts/fake_decode.sh shareGPT/thresh_dplb thresh_dplb
 # Specify load-balancing strategy
 zsh myscripts/fake_decode.sh shareGPT/graham_lb graham_lb
 
+# Turn on DP lookahead window
+zsh myscripts/fake_decode.sh shareGPT/graham_lb_lookahead graham_lb \
+    --enable-dp-lookahead-window
+
 # Also enable sequence-length distribution logs(write once every N steps, for cost-model calibration)
 zsh myscripts/fake_decode.sh shareGPT/graham_lb graham_lb \
     --attention-seq-lens-log-interval 100

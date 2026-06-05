@@ -328,7 +328,7 @@ def parse_args():
     p.add_argument("--test-split", type=float, default=0.2,
                    help="Internal test-set split ratio when using --train-csv without --holdout-csv (default 0.2)")
     p.add_argument("--min-bs", type=int, default=0,
-                   help="Minimum BS from the real log CSV used for fitting/validation; <=0 means no filtering (default 40)")
+                   help="Minimum BS from the real log CSV used for fitting/validation; <=0 means no filtering (default 52)")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--skip-gpu", action="store_true",
                    help="Skip GPU measurement and load existing calibration_data.csv (synthetic mode only)")

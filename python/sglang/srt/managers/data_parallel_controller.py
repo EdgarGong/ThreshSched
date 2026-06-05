@@ -14,13 +14,14 @@
 """A controller that dispatches requests to multiple data parallel workers."""
 
 import faulthandler
+import copy
 import logging
 import multiprocessing as mp
 import signal
 import threading
 import time
 from enum import Enum, auto
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 import psutil
 import setproctitle
@@ -92,47 +93,92 @@ class DPBudget:
         self.dp_size = dp_size
         self.total_requests = [0] * dp_size
         self.total_tokens = [0] * dp_size
-        self.active_reqs = [0] * dp_size
-        self.active_tokens = [0] * dp_size
         self.max_seq_lens = [0] * dp_size
         self.padded_bss = [-1] * dp_size
-        self.long_req_counts = [0] * dp_size
-        self.long_seq_sums = [0] * dp_size
+        self.pending_requests = [0] * dp_size
+        self.pending_tokens = [0] * dp_size
+        self.pending_max_seq_lens = [0] * dp_size
+        self.lookahead_arrival_rate = None
+        self.lookahead_window_size = 1
+        self.use_lookahead_projected_concurrency = False
 
-        # THRESH_DPLB parameters
-        self.t = 52 # threshold
+        # THRESH_DPLB 参数
+        self.t = 52  # 阈值
         self.alpha_pre = 1.4455e-6
         self.alpha_post = 1.4229e-6
         self.beta = 0.1234
         self.lambda_val = 1.0
-        self.epsilon = 1e-9 # avoid division by zero
-        self.long_seq_threshold = 4096
+        self.epsilon = 1e-9  # 防除以零
 
-        # GRAHAM_LB parameters(graham_linear, Qwen3-30B-A3B on A800)
-        # Calibrated with the real seq_lens distribution from Mooncake total_tokens_20000(holdout MAPE 2.691%)
-        self.graham_alpha1 = 8.072246e-07  # ms / token (L_sum term)
-        self.graham_alpha2 = 1.170087e-05  # ms / token (L_max term)
-        self.graham_alpha3 = 7.794456e-04  # ms / request (BS term)
-        self.graham_c0   = 1.187949e-02 # ms      (fixed overhead)
+        # GRAHAM_LB 参数（graham_linear，Qwen3-30B-A3B on A800）
+        # 用 Mooncake total_tokens_20000 真实 seq_lens 分布标定（holdout MAPE 2.691%）
+        self.graham_alpha1 = 8.072246e-07   # ms / token  (L_sum 项)
+        self.graham_alpha2 = 1.170087e-05   # ms / token  (L_max 项)
+        self.graham_alpha3 = 7.794456e-04   # ms / request (BS 项)
+        self.graham_c0     = 1.187949e-02  # ms           (固定开销)
 
     def update_budget(self, load_update: WatchLoadUpdateReq):
         """Update the budget."""
         for load in load_update.loads:
             self.total_requests[load.dp_rank] = load.num_reqs
             self.total_tokens[load.dp_rank] = load.num_tokens
-            self.active_reqs[load.dp_rank] = load.active_reqs
-            self.active_tokens[load.dp_rank] = load.active_tokens
             self.max_seq_lens[load.dp_rank] = load.max_seq_len
             self.padded_bss[load.dp_rank] = load.padded_bs
-            self.long_req_counts[load.dp_rank] = load.long_req_count
-            self.long_seq_sums[load.dp_rank] = load.long_seq_sum
+            self.pending_requests[load.dp_rank] = 0
+            self.pending_tokens[load.dp_rank] = 0
+            self.pending_max_seq_lens[load.dp_rank] = 0
 
-        self.lambda_val = max(
-            0.0,
-            max(self._load_post(i) - self._load_pre(i) for i in range(self.dp_size)),
+    @staticmethod
+    def get_input_len(req: Req = None) -> int:
+        if req is None:
+            return 0
+        input_ids = getattr(req, "input_ids", None)
+        if input_ids is not None:
+            return len(input_ids)
+        origin_input_ids = getattr(req, "origin_input_ids", None)
+        if origin_input_ids is not None:
+            return len(origin_input_ids)
+        return 0
+
+    @staticmethod
+    def get_original_dispatch_input_len(req: Req = None) -> int:
+        if req and hasattr(req, "input_ids"):
+            return len(req.input_ids)
+        return 0
+
+    def get_projected_requests(self, dp_rank: int) -> int:
+        return self.total_requests[dp_rank] + self.pending_requests[dp_rank]
+
+    def get_projected_tokens(self, dp_rank: int) -> int:
+        return self.total_tokens[dp_rank] + self.pending_tokens[dp_rank]
+
+    def get_projected_max_seq_len(self, dp_rank: int) -> int:
+        return max(self.max_seq_lens[dp_rank], self.pending_max_seq_lens[dp_rank])
+
+    def get_effective_bs(self, dp_rank: int) -> int:
+        padded_bs = self.padded_bss[dp_rank]
+        if padded_bs > 0:
+            return max(self.total_requests[dp_rank], padded_bs)
+        return self.total_requests[dp_rank]
+
+    def get_threshold_phase_bs(self) -> int:
+        if self.use_lookahead_projected_concurrency:
+            if not self.total_requests:
+                return 0
+            return max(self.get_effective_bs(i) for i in range(self.dp_size))
+        return (
+            max(self.padded_bss)
+            if self.padded_bss and max(self.padded_bss) > 0
+            else 0
         )
 
-    def dispatch(self, method: LoadBalanceMethod, req: Req = None):
+    def dispatch(
+        self,
+        method: LoadBalanceMethod,
+        req: Req = None,
+        *,
+        update_max_seq_len: bool = False,
+    ):
         if method == LoadBalanceMethod.TOTAL_REQUESTS:
             target_rank = self.total_requests.index(min(self.total_requests))
         elif method == LoadBalanceMethod.TOTAL_TOKENS:
@@ -152,73 +198,124 @@ class DPBudget:
 
         # Heuristic update: increment both total_requests and total_tokens
         self.total_requests[target_rank] += 1
-        if req and hasattr(req, "input_ids"):
-            input_len = len(req.input_ids)
+        input_len = (
+            self.get_input_len(req)
+            if self.use_lookahead_projected_concurrency
+            else self.get_original_dispatch_input_len(req)
+        )
+        if input_len:
             self.total_tokens[target_rank] += input_len
-            if method == LoadBalanceMethod.THRESH_DPLB:
-                req_load_len = self._request_load_len(req)
-                self.active_reqs[target_rank] += 1
-                self.active_tokens[target_rank] += req_load_len
+            if update_max_seq_len:
                 self.max_seq_lens[target_rank] = max(
-                    self.max_seq_lens[target_rank], req_load_len
+                    self.max_seq_lens[target_rank], input_len
                 )
-                if req_load_len >= self.long_seq_threshold:
-                    self.long_req_counts[target_rank] += 1
-                    self.long_seq_sums[target_rank] += req_load_len
         return target_rank
 
-    def _request_load_len(self, req: Req):
-        input_len = len(req.input_ids) if req and hasattr(req, "input_ids") else 0
-        sampling_params = getattr(req, "sampling_params", None)
-        max_new_tokens = getattr(sampling_params, "max_new_tokens", 0) or 0
-        return input_len + max_new_tokens
+    def dispatch_window(
+        self, method: LoadBalanceMethod, reqs: List[Req]
+    ) -> List[Tuple[Req, int]]:
+        projected_budget = copy.copy(self)
+        projected_budget.total_requests = [
+            self.get_projected_requests(i) for i in range(self.dp_size)
+        ]
+        projected_budget.total_tokens = [
+            self.get_projected_tokens(i) for i in range(self.dp_size)
+        ]
+        projected_budget.max_seq_lens = [
+            self.get_projected_max_seq_len(i) for i in range(self.dp_size)
+        ]
+        projected_budget.padded_bss = self.padded_bss.copy()
+        projected_budget.pending_requests = [0] * self.dp_size
+        projected_budget.pending_tokens = [0] * self.dp_size
+        projected_budget.pending_max_seq_lens = [0] * self.dp_size
+        projected_budget.use_lookahead_projected_concurrency = True
+        base_requests = projected_budget.total_requests.copy()
+        base_tokens = projected_budget.total_tokens.copy()
 
-    def _load_pre(self, rank: int, tokens: int = None):
-        tokens = self.active_tokens[rank] if tokens is None else tokens
-        return self.alpha_pre * tokens
+        sorted_reqs = sorted(reqs, key=self.get_input_len, reverse=True)
+        assignments = []
+        assigned_max_seq_lens = [0] * self.dp_size
+        for req in sorted_reqs:
+            target_rank = projected_budget.dispatch(
+                method, req, update_max_seq_len=True
+            )
+            assignments.append((req, target_rank))
+            assigned_max_seq_lens[target_rank] = max(
+                assigned_max_seq_lens[target_rank], self.get_input_len(req)
+            )
 
-    def _load_post(
+        for i in range(self.dp_size):
+            self.pending_requests[i] += (
+                projected_budget.total_requests[i] - base_requests[i]
+            )
+            self.pending_tokens[i] += projected_budget.total_tokens[i] - base_tokens[i]
+            self.pending_max_seq_lens[i] = max(
+                self.pending_max_seq_lens[i], assigned_max_seq_lens[i]
+            )
+        return assignments
+
+    def update_lookahead_window_size(
         self,
-        rank: int,
-        tokens: int = None,
-        requests: int = None,
-        max_seq_len: int = None,
-    ):
-        tokens = self.active_tokens[rank] if tokens is None else tokens
-        requests = self.active_reqs[rank] if requests is None else requests
-        max_seq_len = self.max_seq_lens[rank] if max_seq_len is None else max_seq_len
-        mean_seq_len = tokens / requests if requests > 0 else 1
-        IF = (max_seq_len / mean_seq_len) - 1 if mean_seq_len > 0 else 0
-        return self.alpha_post * tokens * (1 + self.beta * IF)
+        collected_count: int,
+        elapsed_s: float,
+        min_size: int,
+        max_size: int,
+        ewma_alpha: float,
+        gamma: float,
+    ) -> int:
+        min_size = max(1, min_size)
+        max_size = max(min_size, max_size)
+
+        if collected_count <= 0 or elapsed_s <= 0:
+            self.lookahead_window_size = min(
+                max(self.lookahead_window_size, min_size), max_size
+            )
+            return self.lookahead_window_size
+
+        instant_rate = collected_count / elapsed_s
+        if self.lookahead_arrival_rate is None:
+            self.lookahead_arrival_rate = instant_rate
+        else:
+            self.lookahead_arrival_rate = (
+                ewma_alpha * instant_rate
+                + (1.0 - ewma_alpha) * self.lookahead_arrival_rate
+            )
+
+        next_size = min_size + int(gamma * self.lookahead_arrival_rate)
+        self.lookahead_window_size = min(max(next_size, min_size), max_size)
+        return self.lookahead_window_size
 
     def _dispatch_threshdplb(self, req: Req):
-        """THRESH_DPLB scheduling method: staged scheduling.
+        """THRESH_DPLB 调度方法：分阶段调度。
 
-        Before threshold:score = alpha_pre * active_tokens_after + lambda / max(t - active_reqs_after, epsilon)
-        After threshold:score = alpha_post * active_tokens * (1 + beta * IF)
-        where IF = max_seq_len / mean_seq_len - 1, mean_seq_len = active_tokens / active_reqs
+        阈值前：score = alpha_pre * (total_tokens + input_len) + lambda / max(t - 1 - requests, 0) + epsilon
+        阈值后：score = alpha_post * total_tokens * (1 + beta * IF)
+        其中 IF = max_seq_len / mean_seq_len - 1，mean_seq_len = total_tokens / num_requests
         """
-        # Get input_len for the current request
-        req_load_len = self._request_load_len(req)
-
-        # Determine before/after threshold by comparing max(padded_bss) with t
-        max_padded_bs = (
-            max(self.padded_bss)
-            if self.padded_bss and max(self.padded_bss) > 0
-            else 0
+        # 获取当前请求的 input_len
+        input_len = (
+            self.get_input_len(req)
+            if self.use_lookahead_projected_concurrency
+            else self.get_original_dispatch_input_len(req)
         )
 
-        if max_padded_bs < self.t:
-            # ===== Before threshold =====
-            # score = alpha_pre * active_tokens_after + lambda / (max(t - active_reqs_after, 0) + epsilon)
+        phase_bs = self.get_threshold_phase_bs()
+
+        if phase_bs < self.t:
+            # ===== 阈值前 =====
+            # score = alpha_pre * (total_tokens + input_len) + lambda / (max(t - 1 - requests, 0) + epsilon)
             best_rank = None
-            min_score = float("inf")
+            min_score = float('inf')
 
             for i in range(self.dp_size):
-                new_requests = self.active_reqs[i] + 1
-                new_tokens = self.active_tokens[i] + req_load_len
-                denom = max(self.t - new_requests, 0) + self.epsilon
-                score = self.alpha_pre * new_tokens + self.lambda_val / denom
+                candidate_bs = (
+                    self.get_effective_bs(i)
+                    if self.use_lookahead_projected_concurrency
+                    else self.total_requests[i]
+                )
+                denom = max(self.t - 1 - candidate_bs, 0) + self.epsilon
+                score = self.alpha_pre * (self.total_tokens[i] + input_len) + \
+                        self.lambda_val / denom
 
                 if score < min_score:
                     min_score = score
@@ -226,81 +323,78 @@ class DPBudget:
 
             return best_rank
         else:
-            # ===== After threshold =====
-            if req_load_len >= self.long_seq_threshold:
-                candidates = [
-                    i
-                    for i in range(self.dp_size)
-                    if self.long_req_counts[i] == min(self.long_req_counts)
-                ]
-                return min(candidates, key=lambda i: self.long_seq_sums[i])
+            # ===== 阈值后 =====
+            # 1. 计算当前每个 dp rank 的 score
+            # mean_seq_len = total_tokens / num_requests (该 rank 批次的平均序列长度)
+            current_scores = []
+            for i in range(self.dp_size):
+                mean_seq_len = self.total_tokens[i] / self.total_requests[i] if self.total_requests[i] > 0 else 1
+                IF = (self.max_seq_lens[i] / mean_seq_len) - 1 if mean_seq_len > 0 else 0
+                score = self.alpha_post * self.total_tokens[i] * (1 + self.beta * IF)
+                current_scores.append(score)
 
-            current_scores = [self._load_post(i) for i in range(self.dp_size)]
-
-            # 2. Record the maximum load score and its corresponding DP rank
+            # 2. 记录最大负载评分及其对应的 dp rank
             max_score = max(current_scores)
             max_score_rank = current_scores.index(max_score)
 
-            # 3. Iterate over each DP rank and assume the new request is assigned to it
+            # 3. 遍历每个 dp rank，假设把新请求打到这个进程中
             best_rank = None
-            min_max_load = float("inf")
-            best_requests = float("inf") # for tie-breaker
+            min_max_load = float('inf')
+            best_requests = float('inf')  # 用于 tie-breaker
 
             for candidate in range(self.dp_size):
-                # Simulate assigning the request to the candidate
-                new_tokens = self.active_tokens[candidate] + req_load_len
-                new_requests = self.active_reqs[candidate] + 1
-                new_max_seq = max(self.max_seq_lens[candidate], req_load_len)
+                # 模拟：假设请求打到 candidate
+                new_tokens = self.total_tokens[candidate] + input_len
+                new_requests = self.total_requests[candidate] + 1
+                new_max_seq = max(self.max_seq_lens[candidate], input_len)
 
-                new_score = self._load_post(
-                    candidate,
-                    tokens=new_tokens,
-                    requests=new_requests,
-                    max_seq_len=new_max_seq,
-                )
+                # 计算该 candidate 的新 mean_seq_len 和 IF
+                new_mean_seq = new_tokens / new_requests if new_requests > 0 else 1
+                new_IF = (new_max_seq / new_mean_seq) - 1 if new_mean_seq > 0 else 0
+                new_score = self.alpha_post * new_tokens * (1 + self.beta * new_IF)
 
-                # Compute the maximum load in this scenario
-                # Scores for other ranks stay unchanged (mean_seq_len is per rank)
+                # 计算该情景下的最大负载
+                # 其他 rank 的 score 不变（mean_seq_len 是各 rank 自己的）
                 if candidate == max_score_rank:
-                    # The original max-load rank changed, so recompute the maximum
-                    scenario_max_load = max(
-                        new_score,
-                        max(
-                            s
-                            for j, s in enumerate(current_scores)
-                            if j != candidate
-                        ),
-                    )
+                    # 原最大负载 rank 变了，需要重新找最大值
+                    scenario_max_load = max(new_score, max(s for j, s in enumerate(current_scores) if j != candidate))
                 else:
                     scenario_max_load = max(new_score, max_score)
 
-                # Choose the minimum maximum load; tie-break by the smallest concurrency
-                if scenario_max_load < min_max_load or (
-                    scenario_max_load == min_max_load
-                    and self.active_reqs[candidate] < best_requests
-                ):
+                # 选择 min max 负载，tie-breaker 选并发数最小的
+                if scenario_max_load < min_max_load or \
+                   (scenario_max_load == min_max_load and self.total_requests[candidate] < best_requests):
                     min_max_load = scenario_max_load
                     best_rank = candidate
-                    best_requests = self.active_reqs[candidate]
+                    best_requests = self.total_requests[candidate]
 
             return best_rank
 
     def _dispatch_graham_lb(self, req: Req):
-        """GRAHAM_LB scheduling method: same as THRESH_DPLB before the threshold;
-        after the threshold, use the graham_linear formula to estimate decode latency as the load score:
+        """GRAHAM_LB 调度方法：阈值前与 THRESH_DPLB 相同；
+        阈值后用 graham_linear 公式估算 decode 延迟作为负载分数：
           score = α₁·L_sum + α₂·L_max + α₃·BS + c₀
-        Choose the rank that minimizes the global maximum load (minimax).
+        选择使全局最大负载最小的 rank（minimax）。
         """
-        input_len = len(req.input_ids) if req and hasattr(req, "input_ids") else 0
+        input_len = (
+            self.get_input_len(req)
+            if self.use_lookahead_projected_concurrency
+            else self.get_original_dispatch_input_len(req)
+        )
 
-        max_padded_bs = max(self.padded_bss) if self.padded_bss and max(self.padded_bss) > 0 else 0
+        phase_bs = self.get_threshold_phase_bs()
 
-        if max_padded_bs < self.t:
-            # ===== Before threshold: same as THRESH_DPLB =====
+        if phase_bs < self.t:
+            # ===== 阈值前：与 THRESH_DPLB 相同 =====
             best_rank = None
             min_score = float("inf")
             for i in range(self.dp_size):
-                denom = max(self.t - 1 - self.total_requests[i], 0) + self.epsilon
+                candidate_bs = (
+                    self.get_effective_bs(i)
+                    if self.use_lookahead_projected_concurrency
+                    else self.total_requests[i]
+                )
+                denom = max(self.t - 1 - candidate_bs, 0) + self.epsilon
                 score = self.alpha_pre * (self.total_tokens[i] + input_len) + \
                         self.lambda_val / denom
                 if score < min_score:
@@ -308,7 +402,7 @@ class DPBudget:
                     best_rank = i
             return best_rank
         else:
-            # ===== After threshold:graham_linear minimax =====
+            # ===== 阈值后：graham_linear minimax =====
             def graham_score(l_sum, l_max, bs):
                 return (self.graham_alpha1 * l_sum +
                         self.graham_alpha2 * l_max +
@@ -353,7 +447,7 @@ class DPBudget:
             return best_rank
 
     def _dispatch_sbs(self, req: Req):
-        """SBS scheduling method: choose the rank with the fewest requests first, then the fewest tokens on ties."""
+        """SBS 调度方法：优先选择请求数最少的进程，相同时选择 token 数最少的。"""
         target_rank = min(
             range(self.dp_size),
             key=lambda i: (self.total_requests[i], self.total_tokens[i]),
@@ -403,6 +497,37 @@ class DataParallelController:
 
         # Load balance budget
         self.dp_budget = DPBudget(server_args.dp_size)
+        self.dp_lookahead_window_min_size = server_args.dp_lookahead_window_min_size
+        self.dp_lookahead_window_max_size = (
+            server_args.dp_lookahead_window_max_size
+            if server_args.dp_lookahead_window_max_size is not None
+            else max(1, 3 * server_args.dp_size)
+        )
+        self.dp_lookahead_window_ewma_alpha = (
+            server_args.dp_lookahead_window_ewma_alpha
+        )
+        self.dp_lookahead_window_gamma = server_args.dp_lookahead_window_gamma
+        self.dp_budget.lookahead_window_size = self.dp_lookahead_window_min_size
+        self.dp_lookahead_window_enabled = (
+            server_args.enable_dp_lookahead_window
+            and self.load_balance_method
+            in (
+                LoadBalanceMethod.TOTAL_REQUESTS,
+                LoadBalanceMethod.TOTAL_TOKENS,
+                LoadBalanceMethod.THRESH_DPLB,
+                LoadBalanceMethod.SBS,
+                LoadBalanceMethod.GRAHAM_LB,
+            )
+        )
+        if (
+            server_args.enable_dp_lookahead_window
+            and not self.dp_lookahead_window_enabled
+        ):
+            logger.warning(
+                "Adaptive DP lookahead window is only applied to load-balance "
+                "methods that use DP budget state. Current method=%s.",
+                server_args.load_balance_method,
+            )
 
         # To protect changing env vars to set CUDA_VISIBLE_DEVICES.
         self.env_lock = threading.Lock()
@@ -448,15 +573,57 @@ class DataParallelController:
         self.status = ranks.status
 
     def dispatching_with_trace(self, req: Req):
+        self._dispatch_trace_start(req)
+        self.dispatching(req)
+        self._dispatch_trace_end(req)
+
+    def _dispatch_trace_start(self, req: Req):
         if self.server_args.enable_trace:
             trace_set_proc_propagate_context(req.rid, req.trace_context)
             trace_slice_start(RequestStage.DC_DISPATCH, req.rid)
             req.trace_context = trace_get_proc_propagate_context(req.rid)
 
-        self.dispatching(req)
-
+    def _dispatch_trace_end(self, req: Req):
         if self.server_args.enable_trace:
             trace_slice_end(RequestStage.DC_DISPATCH, req.rid, thread_finish_flag=True)
+
+    @staticmethod
+    def _is_lookahead_request(obj) -> bool:
+        return isinstance(obj, (TokenizedGenerateReqInput, TokenizedEmbeddingReqInput))
+
+    @staticmethod
+    def _lookahead_collection_elapsed(first_request_time_s: float, now_s: float) -> float:
+        return max(now_s - first_request_time_s, 0.0)
+
+    def _maybe_set_default_bootstrap_room(self, req: Req):
+        if not hasattr(req, "bootstrap_room"):
+            return
+        if (
+            req.bootstrap_room is None
+            and self.server_args.disaggregation_decode_enable_fake_auto
+        ):
+            req.bootstrap_room = self.round_robin_counter
+            self.round_robin_counter = (self.round_robin_counter + 1) % len(
+                self.workers
+            )
+
+    def _dispatch_lookahead_window(self, window: List[Req]):
+        dispatchable_reqs = []
+        for req in window:
+            if getattr(req, "data_parallel_rank", None) is not None:
+                self._dispatch_trace_start(req)
+                self.maybe_external_dp_rank_routing(req)
+                self._dispatch_trace_end(req)
+                continue
+            self._maybe_set_default_bootstrap_room(req)
+            dispatchable_reqs.append(req)
+
+        for req, target_worker in self.dp_budget.dispatch_window(
+            self.load_balance_method, dispatchable_reqs
+        ):
+            self._dispatch_trace_start(req)
+            self.workers[target_worker].send_pyobj(req)
+            self._dispatch_trace_end(req)
 
     def init_dispatcher(self):
         self._request_dispatcher = TypeBasedDispatcher(
@@ -851,14 +1018,50 @@ class DataParallelController:
         self.workers[target_worker].send_pyobj(req)
 
     def event_loop(self):
-        while True:
+        if not self.dp_lookahead_window_enabled:
             while True:
+                while True:
+                    self.soft_watchdog.feed()
+                    try:
+                        recv_req = self.recv_from_tokenizer.recv_pyobj(zmq.NOBLOCK)
+                    except zmq.ZMQError:
+                        break
+                    self._request_dispatcher(recv_req)
+
+        while True:
+            window = []
+            first_request_time_s = None
+            target_window_size = max(1, self.dp_budget.lookahead_window_size)
+            while len(window) < target_window_size:
                 self.soft_watchdog.feed()
                 try:
                     recv_req = self.recv_from_tokenizer.recv_pyobj(zmq.NOBLOCK)
                 except zmq.ZMQError:
                     break
-                self._request_dispatcher(recv_req)
+
+                if self._is_lookahead_request(recv_req):
+                    if first_request_time_s is None:
+                        first_request_time_s = time.perf_counter()
+                    window.append(recv_req)
+                else:
+                    self._request_dispatcher(recv_req)
+
+            if not window:
+                continue
+
+            now = time.perf_counter()
+            collection_elapsed_s = self._lookahead_collection_elapsed(
+                first_request_time_s, now
+            )
+            self._dispatch_lookahead_window(window)
+            self.dp_budget.update_lookahead_window_size(
+                collected_count=len(window),
+                elapsed_s=collection_elapsed_s,
+                min_size=self.dp_lookahead_window_min_size,
+                max_size=self.dp_lookahead_window_max_size,
+                ewma_alpha=self.dp_lookahead_window_ewma_alpha,
+                gamma=self.dp_lookahead_window_gamma,
+            )
 
 
 def run_data_parallel_controller_process(

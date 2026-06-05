@@ -19,6 +19,12 @@ RUN_DATE="$(date +%Y%m%d)"
 ATTENTION_SEQ_LENS_LOG_INTERVAL="${ATTENTION_SEQ_LENS_LOG_INTERVAL:-0}"
 ATTENTION_SEQ_LENS_LOG_FILE="${ATTENTION_SEQ_LENS_LOG_FILE:-}"
 ATTENTION_SEQ_LENS_LOG_FILE_SET=0
+DP_LOOKAHEAD_WINDOW="${DP_LOOKAHEAD_WINDOW:-0}"
+DP_LOOKAHEAD_WINDOW_MIN_SIZE="${DP_LOOKAHEAD_WINDOW_MIN_SIZE:-}"
+DP_LOOKAHEAD_WINDOW_MAX_SIZE="${DP_LOOKAHEAD_WINDOW_MAX_SIZE:-}"
+DP_LOOKAHEAD_WINDOW_EWMA_ALPHA="${DP_LOOKAHEAD_WINDOW_EWMA_ALPHA:-}"
+DP_LOOKAHEAD_WINDOW_GAMMA="${DP_LOOKAHEAD_WINDOW_GAMMA:-}"
+DP_LOOKAHEAD_WINDOW_WAIT_BUDGET="${DP_LOOKAHEAD_WINDOW_WAIT_BUDGET:-}"
 EXTRA_ARGS=()
 if [[ -n "$ATTENTION_SEQ_LENS_LOG_FILE" ]]; then
         ATTENTION_SEQ_LENS_LOG_FILE_SET=1
@@ -80,14 +86,90 @@ while [[ $# -gt 0 ]]; do
                         ATTENTION_SEQ_LENS_LOG_FILE_SET=1
                         shift
                         ;;
+                --enable-dp-lookahead-window)
+                        DP_LOOKAHEAD_WINDOW=1
+                        shift
+                        ;;
+                --disable-dp-lookahead-window)
+                        DP_LOOKAHEAD_WINDOW=0
+                        shift
+                        ;;
+                --dp-lookahead-window-min-size)
+                        if [[ $# -lt 2 ]]; then
+                                echo "ERROR: --dp-lookahead-window-min-size requires a value" >&2
+                                exit 1
+                        fi
+                        DP_LOOKAHEAD_WINDOW_MIN_SIZE="$2"
+                        shift 2
+                        ;;
+                --dp-lookahead-window-min-size=*)
+                        DP_LOOKAHEAD_WINDOW_MIN_SIZE="${1#*=}"
+                        shift
+                        ;;
+                --dp-lookahead-window-max-size)
+                        if [[ $# -lt 2 ]]; then
+                                echo "ERROR: --dp-lookahead-window-max-size requires a value" >&2
+                                exit 1
+                        fi
+                        DP_LOOKAHEAD_WINDOW_MAX_SIZE="$2"
+                        shift 2
+                        ;;
+                --dp-lookahead-window-max-size=*)
+                        DP_LOOKAHEAD_WINDOW_MAX_SIZE="${1#*=}"
+                        shift
+                        ;;
+                --dp-lookahead-window-ewma-alpha)
+                        if [[ $# -lt 2 ]]; then
+                                echo "ERROR: --dp-lookahead-window-ewma-alpha requires a value" >&2
+                                exit 1
+                        fi
+                        DP_LOOKAHEAD_WINDOW_EWMA_ALPHA="$2"
+                        shift 2
+                        ;;
+                --dp-lookahead-window-ewma-alpha=*)
+                        DP_LOOKAHEAD_WINDOW_EWMA_ALPHA="${1#*=}"
+                        shift
+                        ;;
+                --dp-lookahead-window-gamma)
+                        if [[ $# -lt 2 ]]; then
+                                echo "ERROR: --dp-lookahead-window-gamma requires a value" >&2
+                                exit 1
+                        fi
+                        DP_LOOKAHEAD_WINDOW_GAMMA="$2"
+                        shift 2
+                        ;;
+                --dp-lookahead-window-gamma=*)
+                        DP_LOOKAHEAD_WINDOW_GAMMA="${1#*=}"
+                        shift
+                        ;;
+                --dp-lookahead-window-wait-budget)
+                        if [[ $# -lt 2 ]]; then
+                                echo "ERROR: --dp-lookahead-window-wait-budget requires a value" >&2
+                                exit 1
+                        fi
+                        DP_LOOKAHEAD_WINDOW_WAIT_BUDGET="$2"
+                        shift 2
+                        ;;
+                --dp-lookahead-window-wait-budget=*)
+                        DP_LOOKAHEAD_WINDOW_WAIT_BUDGET="${1#*=}"
+                        shift
+                        ;;
                 -h|--help)
                         echo "Usage: zsh fake_decode.sh [path-under-tmp-date] [load-balance-method] [options]" >&2
                         echo "Example: zsh fake_decode.sh shareGPT/thresh_dplb thresh_dplb" >&2
                         echo "Example: zsh fake_decode.sh shareGPT/thresh_dplb thresh_dplb --attention-seq-lens-log-interval 100" >&2
+                        echo "Example: zsh fake_decode.sh shareGPT/graham_lb_lookahead graham_lb --enable-dp-lookahead-window" >&2
                         echo "Options:" >&2
                         echo "  --load-balance-method VALUE" >&2
                         echo "  --attention-seq-lens-log-interval VALUE  Default: 0. Set >0 to enable." >&2
                         echo "  --attention-seq-lens-log-file VALUE      Default: tmp/<YYYYMMDD>/shareGPT/thresh_dplb/attention_seq_lens.log" >&2
+                        echo "  --enable-dp-lookahead-window             Enable adaptive DP lookahead-window dispatch." >&2
+                        echo "  --disable-dp-lookahead-window            Disable adaptive DP lookahead-window dispatch." >&2
+                        echo "  --dp-lookahead-window-min-size VALUE     Default: 1." >&2
+                        echo "  --dp-lookahead-window-max-size VALUE     Default: 3 * dp_size." >&2
+                        echo "  --dp-lookahead-window-ewma-alpha VALUE   Default: 0.2." >&2
+                        echo "  --dp-lookahead-window-gamma VALUE        Default: 0.05." >&2
+                        echo "  --dp-lookahead-window-wait-budget VALUE  Default: 0.05 seconds; gamma must be <= this." >&2
                         echo "When a path is provided, later pytorch_trace/benchmark scripts can reuse it without args." >&2
                         exit 0
                         ;;
@@ -146,15 +228,61 @@ if [[ "$ATTENTION_SEQ_LENS_LOG_FILE_SET" -eq 0 ]]; then
         fi
 fi
 
+case "$DP_LOOKAHEAD_WINDOW" in
+        1|true|TRUE|yes|YES|on|ON)
+                EXTRA_ARGS+=(--enable-dp-lookahead-window)
+                DP_LOOKAHEAD_WINDOW=1
+                ;;
+        0|false|FALSE|no|NO|off|OFF)
+                DP_LOOKAHEAD_WINDOW=0
+                ;;
+        *)
+                echo "ERROR: DP_LOOKAHEAD_WINDOW must be boolean-like, got: $DP_LOOKAHEAD_WINDOW" >&2
+                exit 1
+                ;;
+esac
+
+if [[ -n "$DP_LOOKAHEAD_WINDOW_MIN_SIZE" ]]; then
+        EXTRA_ARGS+=(--dp-lookahead-window-min-size "$DP_LOOKAHEAD_WINDOW_MIN_SIZE")
+fi
+if [[ -n "$DP_LOOKAHEAD_WINDOW_MAX_SIZE" ]]; then
+        EXTRA_ARGS+=(--dp-lookahead-window-max-size "$DP_LOOKAHEAD_WINDOW_MAX_SIZE")
+fi
+if [[ -n "$DP_LOOKAHEAD_WINDOW_EWMA_ALPHA" ]]; then
+        EXTRA_ARGS+=(--dp-lookahead-window-ewma-alpha "$DP_LOOKAHEAD_WINDOW_EWMA_ALPHA")
+fi
+if [[ -n "$DP_LOOKAHEAD_WINDOW_GAMMA" ]]; then
+        EXTRA_ARGS+=(--dp-lookahead-window-gamma "$DP_LOOKAHEAD_WINDOW_GAMMA")
+fi
+if [[ -n "$DP_LOOKAHEAD_WINDOW_WAIT_BUDGET" ]]; then
+        EXTRA_ARGS+=(--dp-lookahead-window-wait-budget "$DP_LOOKAHEAD_WINDOW_WAIT_BUDGET")
+fi
+
 echo "[fake_decode] load_balance_method=$LOAD_BALANCE_METHOD"
 echo "[fake_decode] attention_seq_lens_log_interval=$ATTENTION_SEQ_LENS_LOG_INTERVAL"
 echo "[fake_decode] attention_seq_lens_log_file=$ATTENTION_SEQ_LENS_LOG_FILE"
+echo "[fake_decode] enable_dp_lookahead_window=$DP_LOOKAHEAD_WINDOW"
+if [[ -n "$DP_LOOKAHEAD_WINDOW_MIN_SIZE" ]]; then
+        echo "[fake_decode] dp_lookahead_window_min_size=$DP_LOOKAHEAD_WINDOW_MIN_SIZE"
+fi
+if [[ -n "$DP_LOOKAHEAD_WINDOW_MAX_SIZE" ]]; then
+        echo "[fake_decode] dp_lookahead_window_max_size=$DP_LOOKAHEAD_WINDOW_MAX_SIZE"
+fi
+if [[ -n "$DP_LOOKAHEAD_WINDOW_EWMA_ALPHA" ]]; then
+        echo "[fake_decode] dp_lookahead_window_ewma_alpha=$DP_LOOKAHEAD_WINDOW_EWMA_ALPHA"
+fi
+if [[ -n "$DP_LOOKAHEAD_WINDOW_GAMMA" ]]; then
+        echo "[fake_decode] dp_lookahead_window_gamma=$DP_LOOKAHEAD_WINDOW_GAMMA"
+fi
+if [[ -n "$DP_LOOKAHEAD_WINDOW_WAIT_BUDGET" ]]; then
+        echo "[fake_decode] dp_lookahead_window_wait_budget=$DP_LOOKAHEAD_WINDOW_WAIT_BUDGET"
+fi
 
 run_server() {
 SGLANG_LOG_FORWARD_ITERS=true python3 -m sglang.launch_server \
         --model-path /Your_Path_To/Qwen3-30B-A3B-Instruct-2507    \
         --host 0.0.0.0  \
-        --port 31000 \
+        --port 30000 \
         --dp 4 --ep 4 --tp 4 \
         --enable-dp-attention \
         --enable-dp-lm-head \
