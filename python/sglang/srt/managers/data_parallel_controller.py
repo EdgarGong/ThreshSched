@@ -102,20 +102,20 @@ class DPBudget:
         self.lookahead_window_size = 1
         self.use_lookahead_projected_concurrency = False
 
-        # THRESH_DPLB 参数
-        self.t = 52  # 阈值
+        # THRESH_DPLB parameters
+        self.t = 52  # Threshold
         self.alpha_pre = 1.4455e-6
         self.alpha_post = 1.4229e-6
         self.beta = 0.1234
         self.lambda_val = 1.0
-        self.epsilon = 1e-9  # 防除以零
+        self.epsilon = 1e-9  # Avoid division by zero
 
-        # GRAHAM_LB 参数（graham_linear，Qwen3-30B-A3B on A800）
-        # 用 Mooncake total_tokens_20000 真实 seq_lens 分布标定（holdout MAPE 2.691%）
-        self.graham_alpha1 = 8.072246e-07   # ms / token  (L_sum 项)
-        self.graham_alpha2 = 1.170087e-05   # ms / token  (L_max 项)
-        self.graham_alpha3 = 7.794456e-04   # ms / request (BS 项)
-        self.graham_c0     = 1.187949e-02  # ms           (固定开销)
+        # GRAHAM_LB parameters (graham_linear, Qwen3-30B-A3B on A800)
+        # Calibrated with the real seq_lens distribution from Mooncake total_tokens_20000 (holdout MAPE 2.691%)
+        self.graham_alpha1 = 8.072246e-07   # ms / token  (L_sum term)
+        self.graham_alpha2 = 1.170087e-05   # ms / token  (L_max term)
+        self.graham_alpha3 = 7.794456e-04   # ms / request (BS term)
+        self.graham_c0     = 1.187949e-02  # ms           (fixed overhead)
 
     def update_budget(self, load_update: WatchLoadUpdateReq):
         """Update the budget."""
@@ -286,13 +286,13 @@ class DPBudget:
         return self.lookahead_window_size
 
     def _dispatch_threshdplb(self, req: Req):
-        """THRESH_DPLB 调度方法：分阶段调度。
+        """THRESH_DPLB scheduling method with phase-aware dispatch.
 
-        阈值前：score = alpha_pre * (total_tokens + input_len) + lambda / max(t - 1 - requests, 0) + epsilon
-        阈值后：score = alpha_post * total_tokens * (1 + beta * IF)
-        其中 IF = max_seq_len / mean_seq_len - 1，mean_seq_len = total_tokens / num_requests
+        Before threshold: score = alpha_pre * (total_tokens + input_len) + lambda / max(t - 1 - requests, 0) + epsilon
+        After threshold: score = alpha_post * total_tokens * (1 + beta * IF)
+        where IF = max_seq_len / mean_seq_len - 1 and mean_seq_len = total_tokens / num_requests
         """
-        # 获取当前请求的 input_len
+        # Get input_len for the current request
         input_len = (
             self.get_input_len(req)
             if self.use_lookahead_projected_concurrency
@@ -302,7 +302,7 @@ class DPBudget:
         phase_bs = self.get_threshold_phase_bs()
 
         if phase_bs < self.t:
-            # ===== 阈值前 =====
+            # ===== Before threshold =====
             # score = alpha_pre * (total_tokens + input_len) + lambda / (max(t - 1 - requests, 0) + epsilon)
             best_rank = None
             min_score = float('inf')
@@ -323,9 +323,9 @@ class DPBudget:
 
             return best_rank
         else:
-            # ===== 阈值后 =====
-            # 1. 计算当前每个 dp rank 的 score
-            # mean_seq_len = total_tokens / num_requests (该 rank 批次的平均序列长度)
+            # ===== After threshold =====
+            # 1. Compute the current score for each DP rank
+            # mean_seq_len = total_tokens / num_requests (average sequence length of this rank's batch)
             current_scores = []
             for i in range(self.dp_size):
                 mean_seq_len = self.total_tokens[i] / self.total_requests[i] if self.total_requests[i] > 0 else 1
@@ -333,35 +333,35 @@ class DPBudget:
                 score = self.alpha_post * self.total_tokens[i] * (1 + self.beta * IF)
                 current_scores.append(score)
 
-            # 2. 记录最大负载评分及其对应的 dp rank
+            # 2. Record the maximum load score and its corresponding DP rank
             max_score = max(current_scores)
             max_score_rank = current_scores.index(max_score)
 
-            # 3. 遍历每个 dp rank，假设把新请求打到这个进程中
+            # 3. Iterate over every DP rank, assuming the new request is assigned to it
             best_rank = None
             min_max_load = float('inf')
-            best_requests = float('inf')  # 用于 tie-breaker
+            best_requests = float('inf')  # Used as a tie-breaker
 
             for candidate in range(self.dp_size):
-                # 模拟：假设请求打到 candidate
+                # Simulate assigning the request to this candidate
                 new_tokens = self.total_tokens[candidate] + input_len
                 new_requests = self.total_requests[candidate] + 1
                 new_max_seq = max(self.max_seq_lens[candidate], input_len)
 
-                # 计算该 candidate 的新 mean_seq_len 和 IF
+                # Compute the candidate's new mean_seq_len and IF
                 new_mean_seq = new_tokens / new_requests if new_requests > 0 else 1
                 new_IF = (new_max_seq / new_mean_seq) - 1 if new_mean_seq > 0 else 0
                 new_score = self.alpha_post * new_tokens * (1 + self.beta * new_IF)
 
-                # 计算该情景下的最大负载
-                # 其他 rank 的 score 不变（mean_seq_len 是各 rank 自己的）
+                # Compute the maximum load in this scenario
+                # Scores of other ranks stay unchanged (mean_seq_len is rank-local)
                 if candidate == max_score_rank:
-                    # 原最大负载 rank 变了，需要重新找最大值
+                    # The original max-load rank changed, so recompute the maximum
                     scenario_max_load = max(new_score, max(s for j, s in enumerate(current_scores) if j != candidate))
                 else:
                     scenario_max_load = max(new_score, max_score)
 
-                # 选择 min max 负载，tie-breaker 选并发数最小的
+                # Choose the minimum max load; tie-break by the lowest concurrency
                 if scenario_max_load < min_max_load or \
                    (scenario_max_load == min_max_load and self.total_requests[candidate] < best_requests):
                     min_max_load = scenario_max_load
@@ -371,10 +371,10 @@ class DPBudget:
             return best_rank
 
     def _dispatch_graham_lb(self, req: Req):
-        """GRAHAM_LB 调度方法：阈值前与 THRESH_DPLB 相同；
-        阈值后用 graham_linear 公式估算 decode 延迟作为负载分数：
+        """GRAHAM_LB scheduling method: same as THRESH_DPLB before the threshold.
+        After the threshold, use the graham_linear formula to estimate decode latency as the load score:
           score = α₁·L_sum + α₂·L_max + α₃·BS + c₀
-        选择使全局最大负载最小的 rank（minimax）。
+        Choose the rank that minimizes the global maximum load (minimax).
         """
         input_len = (
             self.get_input_len(req)
@@ -385,7 +385,7 @@ class DPBudget:
         phase_bs = self.get_threshold_phase_bs()
 
         if phase_bs < self.t:
-            # ===== 阈值前：与 THRESH_DPLB 相同 =====
+            # ===== Before threshold: same as THRESH_DPLB =====
             best_rank = None
             min_score = float("inf")
             for i in range(self.dp_size):
@@ -402,7 +402,7 @@ class DPBudget:
                     best_rank = i
             return best_rank
         else:
-            # ===== 阈值后：graham_linear minimax =====
+            # ===== After threshold: graham_linear minimax =====
             def graham_score(l_sum, l_max, bs):
                 return (self.graham_alpha1 * l_sum +
                         self.graham_alpha2 * l_max +
@@ -447,7 +447,7 @@ class DPBudget:
             return best_rank
 
     def _dispatch_sbs(self, req: Req):
-        """SBS 调度方法：优先选择请求数最少的进程，相同时选择 token 数最少的。"""
+        """SBS scheduling method: choose the rank with the fewest requests first, then the fewest tokens on ties."""
         target_rank = min(
             range(self.dp_size),
             key=lambda i: (self.total_requests[i], self.total_tokens[i]),
